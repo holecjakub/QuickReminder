@@ -10,7 +10,7 @@ import SwiftUI
 ///
 /// Nothing reaches `location` until Done (↩ in the field with no row highlighted, ↩ / ⌘↩ in the
 /// title, ⌘↩), Clear or ✓ (`LocationDraft.saveDecision`); Cancel, Esc, the location button and a
-/// click above close it without writing.
+/// click above close it without writing. Done and ✓ while a pick resolves wait for the place.
 struct LocationNotchSection: View {
     @Binding var location: ReminderLocation
     let accent: Color
@@ -45,7 +45,7 @@ struct LocationNotchSection: View {
             field
                 .staggered(0, appeared: appeared, reduceMotion: reduceMotion)
             PlaceSuggestionList(search: search, location: draft.location, accent: accent, style: .notch,
-                                onPick: pick)
+                                onPick: actions.pick)
                 // The reserved room (`LocationMetrics.listHeight`); it gives way only when the
                 // screen clamps the panel.
                 .frame(minHeight: 0, idealHeight: listHeight, maxHeight: listHeight, alignment: .top)
@@ -60,9 +60,6 @@ struct LocationNotchSection: View {
         .background(CommandReturnTwin(action: done))
         .onReceive(NotificationCenter.default.publisher(for: .sectionCommitRequested)) { _ in done() }
         .onReceive(NotificationCenter.default.publisher(for: .sectionSaveRequested)) { _ in saveFromBar() }
-        .onChange(of: draft.location.text) { _, text in
-            search.textChanged(text, pickedName: draft.location.place?.name)
-        }
         .onAppear {
             appeared = true
             handoff.register(handoffToken) {
@@ -70,12 +67,9 @@ struct LocationNotchSection: View {
                 return true
             }
             handoff.registerEscape(handoffToken) { search.clearHighlight() }
-            // Nothing is sent to Apple Maps until the text is edited.
-            search.show(draft.location.text, pickedName: draft.location.place?.name)
             DispatchQueue.main.async { fieldFocused = true }
         }
         .onDisappear {
-            search.cancel()
             handoff.unregister(handoffToken)
             handoff.unregisterEscape(handoffToken)
         }
@@ -95,11 +89,8 @@ struct LocationNotchSection: View {
                 .font(.system(size: Theme.s(14)))
                 .foregroundStyle(.white)
                 .focused($fieldFocused)
-                .onSubmit(submit)
-                .onKeyPress(.downArrow) { search.moveHighlight(by: 1) ? .handled : .ignored }
-                .onKeyPress(.upArrow) { search.moveHighlight(by: -1) ? .handled : .ignored }
+                .placeSearchField(actions)
                 .accessibilityLabel("Location")
-                .accessibilityValue(draft.location.place.map { "\($0.name), picked from Apple Maps" } ?? draft.location.text)
                 .accessibilityHint("Type to search Apple Maps; down arrow moves to the suggestions. Return picks the highlighted place, otherwise applies the text.")
         }
         .padding(.horizontal, 12)
@@ -146,7 +137,8 @@ struct LocationNotchSection: View {
                     .frame(height: Theme.s(M.footer))
             }
             .buttonStyle(NotchFillButtonStyle(kind: .prominent, accent: accent, radius: NotchLayout.ScheduleMetrics.controlRadius))
-            .keyboardShortcut(.defaultAction)
+            // ↩ on a highlighted row (or while a pick resolves) is the field's: pick only.
+            .keyboardShortcut(actions.returnPicks ? nil : .defaultAction)
             .accessibilityLabel(doneLabel)
         }
         .frame(height: Theme.s(M.footer))
@@ -156,44 +148,38 @@ struct LocationNotchSection: View {
     private var listHeight: CGFloat { M.listHeight(textScale: NotchLayout.cachedTextScale) }
 
     private var doneLabel: String {
-        let committed = draft.committed
-        if committed.isEmpty { return "Done, no location" }
-        if let place = committed.place { return "Done, \(place.name), \(committed.proximity.phrase)" }
-        return "Done, \(committed.text)"
+        draft.committed.spokenName.map { "Done, \($0)" } ?? "Done, no location"
     }
 
-    /// ↩ in the field: picks the highlighted suggestion, otherwise Done with the text as typed.
-    private func submit() {
-        if let suggestion = search.highlightedSuggestion { pick(suggestion) } else { done() }
+    /// Picking writes the place (name in the field) into the draft; nothing reaches the reminder
+    /// until Done.
+    private var actions: PlaceFieldActions {
+        PlaceFieldActions(search: search, location: $draft.location, commit: commitDraft,
+                          afterPick: { fieldFocused = true })
     }
 
-    /// Resolves the row with Apple Maps, then writes the place (name in the field) into the draft;
-    /// a failed resolve keeps the row's title as free text. Nothing reaches the reminder until Done.
-    private func pick(_ suggestion: PlaceSuggestion) {
-        Task { @MainActor in
-            switch await search.pick(suggestion) {
-            case .place(let place)?: draft.location.pick(place)
-            case .unresolved(let title)?: draft.location.text = title
-            case nil: break
-            }
-            fieldFocused = true
-        }
-    }
-
+    /// Done (button, ⌘↩, ↩ in the title): waits for a pick in flight.
     private func done() {
+        actions.done()
+    }
+
+    private func commitDraft() {
         location = draft.committed
         onClose()
     }
 
-    /// ✓ while the section is open: an edit is applied, then the reminder saves.
+    /// ✓ while the section is open: an edit is applied, then the reminder saves (after a pick in
+    /// flight is written).
     private func saveFromBar() {
-        switch draft.saveDecision {
-        case .saveAsIs:
-            onClose()
-        case .applyThenSave(let edited):
-            location = edited
-            onClose()
+        search.commitWhenSettled {
+            switch draft.saveDecision {
+            case .saveAsIs:
+                onClose()
+            case .applyThenSave(let edited):
+                location = edited
+                onClose()
+            }
+            onSaveReminder()
         }
-        onSaveReminder()
     }
 }
