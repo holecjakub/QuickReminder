@@ -16,7 +16,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         setupHotkey()
         // Create the controller now so its global click monitor (click-on-notch) is live from launch.
         _ = PanelController.shared
-        Task { await RemindersService.shared.requestAccess() }
+        Task {
+            await RemindersService.shared.requestAccess()
+            // The permission prompt took key from the panel opened below; hand it back.
+            PanelController.shared.restoreKeyFocusAfterPrompt()
+        }
         // Launched by hand (Raycast, Spotlight, Finder, Dock) → open the panel straight away, as a
         // relaunch of the running app does. Login-item and URL-scheme launches stay silent: they
         // carry no plain "open application" event, or one flagged as a login-item launch.

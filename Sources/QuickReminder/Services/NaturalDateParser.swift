@@ -32,9 +32,11 @@ struct DateSuggestion: Equatable, Sendable {
 ///   - A **bare hour after a preposition** ("at 5", "ve 3") must end the text or a clause, or sit
 ///     next to another date phrase: "call at 5" and "ve 3 zítra" match, "look at 5 houses" and
 ///     "byt v 3 patře" do not.
-///   - **Dotted minutes** ("12.30") need a time preposition or am/pm: "v 12.30" is a time,
-///     "Refund 12.50" is not. A bare `D.MM` whose second part is 10…12 is a Czech day.month,
-///     like the Set Date field ("zubař 15.11" → 15 Nov, "v 15.11" → 15:11).
+///   - **Dotted minutes** ("12.30") need a time preposition, am/pm or a day right before them:
+///     "v 12.30" and "zítra 14.30" are times, "Refund 12.50" (also before "tomorrow") is not.
+///     A bare `D.MM` whose second part is 10…12 is a Czech day.month, like the Set Date field
+///     ("zubař 15.11" → 15 Nov, "v 15.11" → 15:11), except right after a day ("zítra 10.12"
+///     → 10:12 that day).
 ///   - A **colon** pair is always a time ("15:30", and so "ratio 16:10" too).
 ///   - English **day-part words** ("morning", "evening", "night") need a day ("tomorrow
 ///     morning") or "in the" / "this" / "at night"; "Good morning email" stays a title. Czech
@@ -44,9 +46,10 @@ struct DateSuggestion: Equatable, Sendable {
 /// * **"next X" == "X"**: both `friday` and `next friday` resolve to the next occurrence
 ///   *strictly after* today. The same holds for Czech `pátek` / `příští pátek`. This keeps
 ///   the behaviour predictable; the "the friday after the coming one" reading is not implemented.
-/// * **Hours**: explicit minutes ("6:00", "v 12.30") or a leading zero ("v 05") are literal
-///   24-hour times. Only a bare hour without am/pm or a day part is ambiguous: 1…6 are read as
-///   PM ("at 3" → 15:00, "v půl třetí" → 14:30), 7…12 literally ("at 9" → 09:00). An adjacent
+/// * **Hours**: explicit minutes ("v 6:00", "v 12.30") or a leading zero ("v 05", "at 05:15")
+///   are literal 24-hour times. A bare hour without am/pm or a day part is ambiguous: 1…6 are
+///   read as PM ("at 3" → 15:00, "v půl třetí" → 14:30), 7…12 literally ("at 9" → 09:00).
+///   English "at H:MM" follows the bare-hour rule ("at 3:30" → 15:30), so it agrees with "at 3". An adjacent
 ///   day part re-reads any clock time without am/pm or a leading zero: evening / afternoon /
 ///   tonight move it to the PM ("tonight at 8" → 20:00, "tonight at 6:30" → 18:30), morning keeps
 ///   it AM ("tomorrow morning at 5" → 05:00, "půl třetí ráno" → 02:30). Hour 12 is left alone
@@ -93,8 +96,14 @@ enum NaturalDateParser {
         let czech = looksCzech(original: text, normalized: normalized)
 
         let offsets = offsetCandidates(normalized, now: now, calendar: calendar)
-        let days = dayCandidates(normalized, now: now, calendar: calendar, czech: czech)
+        let allDays = dayCandidates(normalized, now: now, calendar: calendar, czech: czech)
             .filter { !overlaps($0.range, offsets) }
+        // "zítra 10.12": right after a day, a bare D.10–D.12 is that day's time, not a second date.
+        let days = allDays.filter { candidate in
+            !(candidate.isBareDayMonth && allDays.contains { other in
+                !other.isBareDayMonth && adjacent(other.range, candidate.range, in: normalized)
+            })
+        }
         let times = timeCandidates(normalized)
             .filter { !overlaps($0.range, offsets) && !overlaps($0.range, days) }
 
@@ -190,6 +199,11 @@ enum NaturalDateParser {
         /// `anchored` or next to a piece that does not need an anchor.
         var needsAnchor = false
         var anchored = false
+        /// Dotted minutes with nothing in front ("14.30"): a time only right after a day or day
+        /// part ("zítra 14.30"); anywhere else ("Refund 12.50") it is dropped.
+        var needsPrecedingDay = false
+        /// A bare "15.11" day.month, which yields to the time reading right after a day.
+        var isBareDayMonth = false
 
         /// The slot a piece fills in a phrase; a phrase holds at most one of each.
         var slot: Int {
@@ -209,10 +223,11 @@ enum NaturalDateParser {
         for candidate in candidates {
             if var phrase = phrases.last, let previous = phrase.last,
                adjacent(previous.range, candidate.range, in: normalized),
-               candidate.slot != 3, !phrase.contains(where: { $0.slot == 3 || $0.slot == candidate.slot }) {
+               candidate.slot != 3, !phrase.contains(where: { $0.slot == 3 || $0.slot == candidate.slot }),
+               !candidate.needsPrecedingDay || previous.slot <= 1 {
                 phrase.append(candidate)
                 phrases[phrases.count - 1] = phrase
-            } else {
+            } else if !candidate.needsPrecedingDay {
                 phrases.append([candidate])
             }
         }
@@ -603,7 +618,8 @@ enum NaturalDateParser {
                   isBareDayMonth(day: day, secondPart: Substring(second)),
                   let month = Int(second),
                   let date = resolveDate(day: day, month: month, year: nil, now: now, calendar: calendar) else { continue }
-            found.append(Candidate(range: match.range, payload: .day(DayInfo(startOfDay: date, impliedTime: nil))))
+            found.append(Candidate(range: match.range, payload: .day(DayInfo(startOfDay: date, impliedTime: nil)),
+                                   isBareDayMonth: true))
         }
 
         for match in matches(slashDateRegex, text) {
@@ -766,8 +782,9 @@ enum NaturalDateParser {
 
             // A bare number is never a time.
             guard prefix != nil || meridiem != nil || minuteText != nil || suffix != nil else { continue }
-            // "Refund 12.50": dotted minutes need a preposition, am/pm or a day part.
-            if group(match, 4, in: text) != nil, prefix == nil, meridiem == nil, suffix == nil { continue }
+            // "Refund 12.50": dotted minutes need a preposition, am/pm, a day-part suffix or a
+            // day right before them ("zítra 14.30", see `clustered`).
+            let needsPrecedingDay = group(match, 4, in: text) != nil && prefix == nil && meridiem == nil && suffix == nil
             let minute = minuteText.flatMap(Int.init) ?? 0
             guard minute < 60, hour <= 23 else { continue }
 
@@ -782,7 +799,8 @@ enum NaturalDateParser {
                 hour = shifted(hour, by: suffix)
             } else if !leadingZero {
                 flexibleHour = hour
-                if minuteText == nil { hour = disambiguate(hour) }
+                // English "at 3:30" reads like "at 3" (15:30); Czech "v 6:00" is literal.
+                if minuteText == nil || prefix == "at" { hour = disambiguate(hour) }
             }
             guard hour <= 23 else { continue }
             // "at 5" alone is also "look at 5 houses": it needs a clause end or a neighbour.
@@ -790,7 +808,8 @@ enum NaturalDateParser {
             found.append(Candidate(range: match.range,
                                    payload: .clock(TimeInfo(hour: hour, minute: minute, flexibleHour: flexibleHour)),
                                    needsAnchor: bareHour,
-                                   anchored: bareHour && endsClause(match.range, in: text)))
+                                   anchored: bareHour && endsClause(match.range, in: text),
+                                   needsPrecedingDay: needsPrecedingDay))
         }
 
         for match in matches(halfHourRegex, text) {

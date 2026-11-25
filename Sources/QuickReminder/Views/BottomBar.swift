@@ -157,6 +157,7 @@ struct BottomBar: View {
                 initialText: dueDate == nil ? suggestionText : nil,
                 onConsumeSuggestion: onConsumeSuggestion
             )
+            .ownedByPanel()
         }
     }
 
@@ -188,6 +189,7 @@ struct BottomBar: View {
         .accessibilityHint(pickerStyle == .notch ? (locationOpen ? "Hides Location" : "Shows Location below") : "")
         .popover(isPresented: $showLocationField, arrowEdge: .bottom) {
             LocationPopover(location: $location, isPresented: $showLocationField, accent: accent, handoff: handoff)
+                .ownedByPanel()
         }
     }
 

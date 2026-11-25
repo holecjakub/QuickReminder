@@ -345,6 +345,12 @@ final class PanelController {
         focusTitleFieldIfNeeded()
     }
 
+    /// The Reminders permission prompt closed: the still-open panel takes the keyboard back.
+    func restoreKeyFocusAfterPrompt() {
+        guard isAcceptingInput else { return }
+        restoreKeyFocus()
+    }
+
     /// Makes the first editable text field in the hosting view the first responder
     /// unless the user is already editing something.
     private func focusTitleFieldIfNeeded() {
@@ -401,18 +407,28 @@ final class PanelController {
         DispatchQueue.main.async { [weak self] in
             guard let self, self.machine.phase == .open, let window = self.window, !window.isKeyWindow else { return }
             if let key = NSApp.keyWindow, self.isPanelOrOwnedByPanel(key) { return }
+            // The Reminders permission prompt (another process) takes key; the panel waits for it.
+            if RemindersService.shared.isPromptingForAccess { return }
             self.dispatch(.focusLost, on: nil)
         }
     }
 
-    /// The panel itself or a window it presented (a popover's window is a child of the panel).
+    /// The panel itself or a window it presented: a popover's window registered by its content
+    /// (`PanelOwnedWindowMarker`), or any child window of either.
     private func isPanelOrOwnedByPanel(_ candidate: NSWindow) -> Bool {
         var current: NSWindow? = candidate
         while let w = current {
-            if w === window { return true }
+            if w === window || ownedWindows.contains(w) { return true }
             current = w.parent
         }
         return false
+    }
+
+    /// Windows the panel's popovers live in, registered by `PanelOwnedWindowMarker` (weak).
+    private let ownedWindows = NSHashTable<NSWindow>.weakObjects()
+
+    func registerOwnedWindow(_ window: NSWindow) {
+        if window !== self.window { ownedWindows.add(window) }
     }
 
     /// True only while the panel is open and taking input. Turns false the moment a save, Esc,
@@ -546,6 +562,8 @@ final class PanelController {
             let handle: @MainActor () -> Void = {
                 guard let self else { return }
                 if self.machine.isVisible {
+                    // A click in the Reminders permission prompt answers it; the draft stays.
+                    if RemindersService.shared.isPromptingForAccess { return }
                     self.hide()
                 } else if type == .leftMouseDown, self.isOnNotch(NSEvent.mouseLocation) {
                     self.show()
@@ -608,12 +626,11 @@ final class PanelController {
         }
     }
 
-    /// A mouse-down in a window the panel presented: a popover's window (a child of the panel, or
-    /// an NSPopover window while one of ours is shown). A window-less event is never ours to judge.
+    /// A mouse-down in a window the panel presented (a popover's window, see
+    /// `isPanelOrOwnedByPanel`). A window-less event is never ours to judge.
     private func isOwnedPopoverClick(_ event: NSEvent) -> Bool {
         guard let other = event.window else { return true }
-        if isPanelOrOwnedByPanel(other) { return true }
-        return popoverIsOpen && String(describing: type(of: other)).contains("Popover")
+        return isPanelOrOwnedByPanel(other)
     }
 
     private func removeLocalEventMonitor() {

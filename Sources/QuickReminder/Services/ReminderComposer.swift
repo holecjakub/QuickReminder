@@ -125,3 +125,16 @@ enum ReminderComposer {
         Date(timeIntervalSinceReferenceDate: date.timeIntervalSinceReferenceDate.rounded(.down))
     }
 }
+
+/// The inline save-error message and the title / date it was shown for. A failing save may
+/// write both itself (an auto-applied suggestion), so "the user edited" means: they differ from
+/// what the save left behind, not merely that they changed.
+struct SaveErrorNotice: Equatable {
+    let message: String
+    let title: String
+    let dueDate: Date?
+
+    func survives(title: String, dueDate: Date?) -> Bool {
+        title == self.title && dueDate == self.dueDate
+    }
+}

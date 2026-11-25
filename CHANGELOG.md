@@ -13,7 +13,8 @@ All notable changes to QuickReminder. Format: [Keep a Changelog](https://keepach
 - Popovers no longer hang over the saved pill.
 - Reopening right after a display change mid-collapse used the old screen.
 - The hotkey recorder refuses system and editing shortcuts (⌘V, ⌘Q, ⌘Tab…); the menu bar tooltip shows the current shortcut.
-- Times with minutes or a leading zero (“6:00”, “06:30”) no longer jump to the afternoon.
+- Times with minutes or a leading zero (“v 6:00”, “06:30”) no longer jump to the afternoon; English “at 3:30” still means 15:30, like “at 3”.
+- “zítra 14.30” / “v pondělí 10.15” keep the time, and “zítra 10.12” is 10:12 tomorrow, not 10 Dec.
 - “tomorrow morning at 9” / “zítra večer v 8” keep the day.
 - Prices, fractions, “24/7”, “Good morning” and “look at 5 houses” no longer become dates.
 - “zubař 15.11” reads 15 Nov like the Set Date field.
@@ -32,7 +33,8 @@ All notable changes to QuickReminder. Format: [Keep a Changelog](https://keepach
 - ↓ works on dimmed suggestions while searching, and the highlight survives keystrokes.
 - VoiceOver announces an Apple Maps failure again after a recovery.
 - Due dates are saved correctly with a non-Gregorian system calendar.
-- The save error text no longer hides the date and suggestion chips.
+- The save error now clears when you edit the title or date, or after 6 s, so it no longer hides the date chip for good; a save that applied the title's date still shows its error.
+- The Reminders permission prompt (first launch, failed save) no longer closes the panel and loses the draft.
 - Reduce Motion is respected by the chip, flag and month animations.
 - Settings notices Reminders access granted later.
 - The pointing-hand cursor no longer sticks when a hovered button disappears.

@@ -39,6 +39,7 @@ struct HeaderView: View {
                     selectedListId: $selectedListId,
                     isPresented: $showListPicker
                 )
+                .ownedByPanel()
             }
             .accessibilityLabel("Choose list")
 

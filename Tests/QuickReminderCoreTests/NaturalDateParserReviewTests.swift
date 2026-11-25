@@ -45,7 +45,7 @@ struct NaturalDateParserReviewTests {
     @Test(arguments: [
         PragueCase("budík v 6:00", "2026-11-26 06:00", stripped: "budík"),
         PragueCase("06:30", "2026-11-26 06:30", stripped: ""),
-        PragueCase("at 5:15", "2026-11-26 05:15"),
+        PragueCase("at 05:15", "2026-11-26 05:15"),
         PragueCase("v 05", "2026-11-26 05:00"),
         PragueCase("ve 3", "2026-11-25 15:00", stripped: ""),
         PragueCase("call at 5", "2026-11-25 17:00", stripped: "call"),
@@ -53,6 +53,31 @@ struct NaturalDateParserReviewTests {
         PragueCase("tonight at 8:30", "2026-11-25 20:30", stripped: ""),
     ])
     func explicitMinutesAreLiteral(_ c: PragueCase) { verifyPrague(c) }
+
+    /// English "at H:MM" without am/pm reads hours 1–6 as PM, like "at 3": "at 3" and "at 3:30"
+    /// must not land 12 hours apart. Czech "v 6:00" and leading zeros stay literal.
+    @Test(arguments: [
+        PragueCase("pick up kids at 3:30", "2026-11-25 15:30", stripped: "pick up kids"),
+        PragueCase("at 5:15", "2026-11-25 17:15", stripped: ""),
+        PragueCase("call Bob tomorrow at 6:45", "2026-11-26 18:45", stripped: "call Bob"),
+        PragueCase("at 9:30", "2026-11-26 09:30", stripped: ""),
+        PragueCase("tomorrow morning at 5:30", "2026-11-26 05:30", stripped: ""),
+        PragueCase("v 3:30", "2026-11-26 03:30", stripped: ""),
+    ])
+    func englishAtWithMinutesReadsLikeABareHour(_ c: PragueCase) { verifyPrague(c) }
+
+    /// Dotted minutes right after a day phrase are a time ("zítra 14.30"), and a D.10–D.12 right
+    /// after a day is that time too, not a second date. Elsewhere ("Refund 12.50 tomorrow",
+    /// "14.30 zítra") they still need a preposition.
+    @Test(arguments: [
+        PragueCase("Zubař zítra 14.30", "2026-11-26 14:30", stripped: "Zubař"),
+        PragueCase("zítra 9.30 zubař", "2026-11-26 09:30", stripped: "zubař"),
+        PragueCase("schůzka v pondělí 10.15", "2026-11-30 10:15", stripped: "schůzka"),
+        PragueCase("zítra 10.12", "2026-11-26 10:12", stripped: ""),
+        PragueCase("14.30 zítra", "2026-11-26 00:00", stripped: "14.30"),
+        PragueCase("Refund 12.50 to Anna tomorrow", "2026-11-26 00:00", stripped: "Refund 12.50 to Anna"),
+    ])
+    func dottedTimeNextToADay(_ c: PragueCase) { verifyPrague(c) }
 
     /// Day + day part + clock time is one phrase; the day part disambiguates the hour.
     @Test(arguments: [

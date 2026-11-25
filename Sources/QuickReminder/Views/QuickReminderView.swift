@@ -26,7 +26,7 @@ struct QuickReminderView: View {
     /// The Set Date popover (Popover style only). The in-notch sections have no flags of their own:
     /// they are shown from `notch.section`, the panel's single source of truth.
     @State private var showSchedulePopover: Bool = false
-    @State private var saveErrorText: String? = nil
+    @State private var saveError: SaveErrorNotice? = nil
     @State private var suggestion: DateSuggestion? = nil
     @State private var dismissedSuggestionText: String? = nil
     /// The preset that wrote `dueDate`, if one did: Set Date highlights it rather than every preset
@@ -164,19 +164,19 @@ struct QuickReminderView: View {
         .animation(chipSpring, value: dueDate != nil)
         .animation(.easeOut(duration: 0.18), value: suggestion?.matchedText)
         .onChange(of: title) { _, newValue in
-            saveErrorText = nil   // editing again: the error no longer hides the chips
+            clearSaveErrorIfEdited()   // editing again: the error no longer hides the chips
             updateSuggestion(for: newValue)
         }
         .onChange(of: dueDate) { _, newValue in
-            saveErrorText = nil
+            clearSaveErrorIfEdited()
             if newValue == nil { updateSuggestion(for: title) }
         }
         // Long enough to read, then the chip slot is free again.
-        .task(id: saveErrorText) {
-            guard saveErrorText != nil else { return }
+        .task(id: saveError) {
+            guard saveError != nil else { return }
             try? await Task.sleep(for: .seconds(6))
             guard !Task.isCancelled else { return }
-            saveErrorText = nil
+            saveError = nil
         }
     }
 
@@ -188,8 +188,8 @@ struct QuickReminderView: View {
             // jumps when one of them appears (iOS keeps this gap empty until a date is set).
             ZStack(alignment: .bottomLeading) {
                 Color.clear
-                if let saveErrorText {
-                    Text(saveErrorText)
+                if let saveError {
+                    Text(saveError.message)
                         .font(.system(size: Theme.s(12), weight: .medium))
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -422,13 +422,24 @@ struct QuickReminderView: View {
             PanelController.shared.collapseAfterSave()
         } catch {
             withAnimation(.easeOut(duration: 0.2)) {
-                saveErrorText = error.localizedDescription
+                // Recorded with the title / date this save left, so the onChange handlers that its
+                // own auto-applied suggestion triggers do not count as an edit.
+                saveError = SaveErrorNotice(message: error.localizedDescription,
+                                            title: plan.appliedSuggestion ? plan.title : title,
+                                            dueDate: plan.appliedSuggestion ? plan.dueDate : dueDate)
             }
             NSSound.beep()
             if !remindersService.hasAccess {
-                Task { await remindersService.requestAccess() }
+                Task {
+                    await remindersService.requestAccess()
+                    PanelController.shared.restoreKeyFocusAfterPrompt()
+                }
             }
         }
+    }
+
+    private func clearSaveErrorIfEdited() {
+        if let saveError, !saveError.survives(title: title, dueDate: dueDate) { self.saveError = nil }
     }
 
     private func resetState() {
@@ -437,7 +448,7 @@ struct QuickReminderView: View {
         dueDate = nil
         flagged = false
         location = ReminderLocation()
-        saveErrorText = nil
+        saveError = nil
         suggestion = nil
         dismissedSuggestionText = nil
         presetPick = nil

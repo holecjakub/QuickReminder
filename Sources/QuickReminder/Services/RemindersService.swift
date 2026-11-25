@@ -38,7 +38,15 @@ final class RemindersService: ObservableObject {
         EKEventStore.authorizationStatus(for: .reminder) == .fullAccess
     }
 
+    /// True while the system's Reminders permission prompt is (about to be) on screen. That
+    /// prompt takes key from another process; the panel must not read it as a click or focus
+    /// moving away (`PanelController`), or the draft would be lost.
+    @Published private(set) var isPromptingForAccess = false
+
     func requestAccess() async {
+        let prompts = EKEventStore.authorizationStatus(for: .reminder) == .notDetermined
+        if prompts { isPromptingForAccess = true }
+        defer { if prompts { isPromptingForAccess = false } }
         NSLog("QuickReminder: reminders authorization status before request = %d", EKEventStore.authorizationStatus(for: .reminder).rawValue)
         do {
             let granted = try await store.requestFullAccessToReminders()
