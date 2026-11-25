@@ -1,0 +1,127 @@
+import Foundation
+
+/// The composer's date-suggestion and save orchestration, kept out of `QuickReminderView` so it
+/// can be tested: what the title's date phrase proposes while typing, what Tab (or a click on the
+/// suggestion) applies, and what a save hands to `RemindersService.save`.
+///
+/// Pure: `now` and `calendar` come in, nothing is read from the environment.
+enum ReminderComposer {
+    // MARK: Suggestion while typing
+
+    struct SuggestionState: Equatable {
+        /// The phrase to propose (nil: none, a date is already set, or the phrase was dismissed).
+        let suggestion: DateSuggestion?
+        /// The ⓧ'd phrase, kept while the title still has some phrase; forgotten once it has none.
+        let dismissedText: String?
+    }
+
+    /// The suggestion for `title`. A date that is set hides it; the dismissed phrase stays
+    /// suppressed while it is the phrase.
+    static func suggestion(for title: String, dueDate: Date?, dismissedText: String?,
+                           now: Date, calendar: Calendar = .current) -> SuggestionState {
+        guard dueDate == nil else { return SuggestionState(suggestion: nil, dismissedText: dismissedText) }
+        let parsed = NaturalDateParser.parse(title, now: wholeSeconds(now), calendar: calendar)
+        if let parsed, parsed.matchedText == dismissedText {
+            return SuggestionState(suggestion: nil, dismissedText: dismissedText)
+        }
+        return SuggestionState(suggestion: parsed, dismissedText: parsed == nil ? nil : dismissedText)
+    }
+
+    // MARK: Applying a suggestion (Tab, the chip, save)
+
+    struct Applied: Equatable {
+        let dueDate: Date
+        /// The title without the phrase (unchanged when stripping would empty it).
+        let title: String
+    }
+
+    /// Applies `suggestion` to `title`: its date (a day-only phrase through
+    /// `ScheduleDefaults.resolveDayOnly`) and the title without the phrase.
+    ///
+    /// The suggestion was resolved at the last keystroke; the phrase is resolved again against
+    /// `now`, so "in 5 minutes" counts from the save and "at 3pm" typed at 14:59 and saved at 15:01
+    /// rolls to tomorrow (as `ScheduleDraft.set` does for Set Date). The stored suggestion is the
+    /// fallback when the title no longer yields the same phrase.
+    static func apply(_ stored: DateSuggestion, to title: String,
+                      now: Date, calendar: Calendar = .current) -> Applied {
+        let fresh = NaturalDateParser.parse(title, now: wholeSeconds(now), calendar: calendar)
+        let suggestion = fresh.flatMap { $0.matchedText == stored.matchedText ? $0 : nil } ?? stored
+        let date = suggestion.hasTime
+            ? suggestion.date
+            : ScheduleDefaults.resolveDayOnly(suggestion.date, now: now, calendar: calendar)
+        return Applied(dueDate: date, title: stripping(suggestion, from: title))
+    }
+
+    /// The title without the suggestion's phrase, unless that would leave it empty (an empty title
+    /// cannot be saved, so the phrase stays).
+    static func stripping(_ suggestion: DateSuggestion, from title: String) -> String {
+        let stripped = NaturalDateParser.removingMatch(from: title, suggestion: suggestion)
+        return stripped.trimmingCharacters(in: .whitespaces).isEmpty ? title : stripped
+    }
+
+    // MARK: Save
+
+    /// The composer's state at the moment of saving.
+    struct Draft {
+        var title: String
+        var notes: String
+        var dueDate: Date?
+        /// The live (un-dismissed) suggestion, if any.
+        var suggestion: DateSuggestion?
+        var location: ReminderLocation
+        var flagged: Bool
+        /// The stored list id; empty = the default list.
+        var selectedListId: String
+    }
+
+    /// What `RemindersService.save` receives.
+    struct SaveRequest: Equatable {
+        let title: String
+        let notes: String
+        let calendarID: String?
+        let dueDate: Date?
+        let flagged: Bool
+        let location: ReminderLocation?
+    }
+
+    struct SavePlan: Equatable {
+        /// The title after applying the suggestion (the view shows it, also when saving fails).
+        let title: String
+        /// The due date after applying the suggestion.
+        let dueDate: Date?
+        /// True when the suggestion was applied (the view drops it).
+        let appliedSuggestion: Bool
+        /// nil: nothing to save (empty title).
+        let request: SaveRequest?
+    }
+
+    /// Like iOS Reminders, an un-dismissed date phrase is applied automatically on save; the title is
+    /// trimmed, an empty one saves nothing; an empty list id is the default list; a whitespace-only
+    /// location is no location.
+    static func planSave(_ draft: Draft, now: Date, calendar: Calendar = .current) -> SavePlan {
+        var title = draft.title
+        var dueDate = draft.dueDate
+        var applied = false
+        if dueDate == nil, let suggestion = draft.suggestion {
+            let result = apply(suggestion, to: title, now: now, calendar: calendar)
+            title = result.title
+            dueDate = result.dueDate
+            applied = true
+        }
+        let trimmed = title.trimmingCharacters(in: .whitespaces)
+        let request = trimmed.isEmpty ? nil : SaveRequest(
+            title: trimmed,
+            notes: draft.notes,
+            calendarID: draft.selectedListId.isEmpty ? nil : draft.selectedListId,
+            dueDate: dueDate,
+            flagged: draft.flagged,
+            location: draft.location.isEmpty ? nil : draft.location
+        )
+        return SavePlan(title: title, dueDate: dueDate, appliedSuggestion: applied, request: request)
+    }
+
+    /// The parser's `now` at whole seconds (sub-second precision only makes equal titles differ).
+    private static func wholeSeconds(_ date: Date) -> Date {
+        Date(timeIntervalSinceReferenceDate: date.timeIntervalSinceReferenceDate.rounded(.down))
+    }
+}

@@ -234,46 +234,41 @@ struct QuickReminderView: View {
     // MARK: Natural-language date suggestion (Reminders-style, EN + CZ)
 
     private func updateSuggestion(for text: String) {
-        guard dueDate == nil else { suggestion = nil; return }
-        let minute = AppClock.now.timeIntervalSinceReferenceDate.rounded(.down) // second precision is enough
-        let parsed = NaturalDateParser.parse(text, now: Date(timeIntervalSinceReferenceDate: minute))
-        if let parsed, parsed.matchedText == dismissedSuggestionText {
-            suggestion = nil
-        } else {
-            suggestion = parsed
-            if parsed == nil { dismissedSuggestionText = nil }
-        }
+        let state = ReminderComposer.suggestion(for: text, dueDate: dueDate,
+                                                dismissedText: dismissedSuggestionText, now: AppClock.now)
+        suggestion = state.suggestion
+        dismissedSuggestionText = state.dismissedText
     }
 
-    /// Applies the current suggestion: sets the due date and strips the phrase from the title.
+    /// Applies the current suggestion (`ReminderComposer.apply`: re-resolved against now, day-only
+    /// rule, phrase stripped unless that empties the title).
     @discardableResult
     private func applySuggestionIfAny() -> Bool {
         guard let s = suggestion else { return false }
-        // Day-only phrases share the popover's and presets' rule: 9:00, or the next :00/:30 slot
-        // for "today" after 9:00.
-        let date = s.hasTime ? s.date : ScheduleDefaults.resolveDayOnly(s.date, now: AppClock.now)
+        let applied = ReminderComposer.apply(s, to: title, now: AppClock.now)
         withAnimation(chipSpring) {
-            dueDate = date
+            dueDate = applied.dueDate
+            suggestion = nil
         }
-        stripSuggestionPhrase()
+        title = applied.title
         return true
     }
 
     /// Removes the suggestion's phrase from the title (unless that would empty it) and drops the
-    /// suggestion. Shared by Tab and by the Set Date popover committing the prefilled phrase.
+    /// suggestion. Used by the Set Date popover / section committing the prefilled phrase.
     private func stripSuggestionPhrase() {
         guard let s = suggestion else { return }
-        let stripped = NaturalDateParser.removingMatch(from: title, suggestion: s)
         withAnimation(chipSpring) { suggestion = nil }
-        if !stripped.trimmingCharacters(in: .whitespaces).isEmpty {
-            title = stripped
-        }
+        title = ReminderComposer.stripping(s, from: title)
     }
 
     /// ⌘D from the title or notes opens Set Date. An invisible button keeps the shortcut in
     /// SwiftUI's key-equivalent pass (the text view does not bind ⌘D); `.hidden()` would drop it.
     private var setDateShortcut: some View {
-        Button("") { if !saveButtonYielded { openSetDate() } }
+        Button("") {
+            // Only while the panel takes input: never a section on a closing panel.
+            if !saveButtonYielded, PanelController.shared.isAcceptingInput { openSetDate() }
+        }
             .keyboardShortcut("d", modifiers: .command)
             .opacity(0)
             .frame(width: 0, height: 0)
@@ -376,6 +371,7 @@ struct QuickReminderView: View {
     /// typed; Set Date: an edited date is Set), like ✓ would; an invalid typed date blocks the
     /// switch (the section beeps). Closing a section (Cancel, Esc, its own button) never writes.
     private func switchSection(to target: NotchSection) {
+        guard PanelController.shared.isAcceptingInput else { return }
         if sectionOpen, notch.section != target, !handoff.commitForSwitch() { return }
         PanelController.shared.setSection(target)
     }
@@ -383,6 +379,7 @@ struct QuickReminderView: View {
     /// The location button in notch style: opens Location below the bar (switching over from Set
     /// Date if that is open), or closes it again.
     private func toggleLocation() {
+        guard PanelController.shared.isAcceptingInput else { return }
         if locationInNotch { PanelController.shared.setSection(.none) } else { switchSection(to: .location) }
     }
 
@@ -393,22 +390,34 @@ struct QuickReminderView: View {
     /// with `afterSection: true`.
     private func saveReminder(afterSection: Bool = false) {
         guard !saveButtonYielded else { return }   // already saved; the ✓ is flying
+        // A key equivalent that still lands on a closing panel (collapse, Reduce Motion) never saves.
+        guard PanelController.shared.isAcceptingInput else { return }
         guard afterSection || !sectionOpen else {
             NotificationCenter.default.post(name: .sectionSaveRequested, object: nil)
             return
         }
-        // Like iOS Reminders: an un-dismissed date phrase is applied automatically on save.
-        if dueDate == nil, suggestion != nil { applySuggestionIfAny() }
-        let trimmedTitle = title.trimmingCharacters(in: .whitespaces)
-        guard !trimmedTitle.isEmpty else { return }
+        // Like iOS Reminders: an un-dismissed date phrase is applied automatically on save
+        // (`ReminderComposer.planSave`, re-resolved against the moment of saving).
+        let plan = ReminderComposer.planSave(
+            ReminderComposer.Draft(title: title, notes: notes, dueDate: dueDate, suggestion: suggestion,
+                                   location: location, flagged: flagged, selectedListId: selectedListId),
+            now: AppClock.now)
+        if plan.appliedSuggestion {
+            withAnimation(chipSpring) {
+                dueDate = plan.dueDate
+                suggestion = nil
+            }
+            title = plan.title
+        }
+        guard let request = plan.request else { return }
         do {
             try remindersService.save(
-                title: trimmedTitle,
-                notes: notes,
-                calendarID: selectedListId.isEmpty ? nil : selectedListId,
-                dueDate: dueDate,
-                flagged: flagged,
-                location: location.isEmpty ? nil : location
+                title: request.title,
+                notes: request.notes,
+                calendarID: request.calendarID,
+                dueDate: request.dueDate,
+                flagged: request.flagged,
+                location: request.location
             )
             PanelController.shared.collapseAfterSave()
         } catch {

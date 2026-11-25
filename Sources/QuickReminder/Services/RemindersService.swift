@@ -96,9 +96,7 @@ final class RemindersService: ObservableObject {
         reminder.calendar = calendar(for: calendarID)
         Self.fill(reminder, notes: notes, dueDate: dueDate, location: location)
 
-        if flagged {
-            reminder.priority = Int(EKReminderPriority.high.rawValue)
-        }
+        Self.applyFlag(to: reminder, flagged: flagged)
 
         try store.save(reminder, commit: true)
     }
@@ -130,6 +128,14 @@ final class RemindersService: ObservableObject {
 
         if case .structured(let spec) = plan {
             target.addAlarm(locationAlarm(spec))
+        }
+    }
+
+    /// The ⚑ flag is saved as High priority (Reminders shows priority, EventKit has no flag);
+    /// unflagged leaves the priority as it is (none on a new reminder).
+    nonisolated static func applyFlag(to target: some ReminderPriorityTarget, flagged: Bool) {
+        if flagged {
+            target.priority = Int(EKReminderPriority.high.rawValue)
         }
     }
 
@@ -175,3 +181,10 @@ protocol ReminderAlarmTarget: AnyObject {
 }
 
 extension EKReminder: ReminderAlarmTarget {}
+
+/// The priority half of `EKReminder`, so the flag mapping can be tested without an event store.
+protocol ReminderPriorityTarget: AnyObject {
+    var priority: Int { get set }
+}
+
+extension EKReminder: ReminderPriorityTarget {}
