@@ -4,23 +4,29 @@ import Testing
 @testable import QuickReminderCore
 
 /// Stands in for Apple Maps: records queries, reports what the test pushes, and resolves either at
-/// once or when the test lets it.
+/// once or when the test lets it. Like the real service, only the rows the model took (the rows on
+/// screen) resolve; every result gets fresh ids.
 @MainActor
 final class FakePlaceSearch: PlaceSearchService {
-    var onUpdate: ((PlaceSearchUpdate) -> Void)?
+    var onUpdate: ((PlaceSearchUpdate) -> Bool)?
     var searched: [String] = []
     var cancels = 0
     var resolveResult: Result<PickedPlace, Error> = .success(slavia)
     /// When set, `resolve` waits for the test to resume it.
     var holdResolve = false
     var pendingResolve: CheckedContinuation<PickedPlace, Error>?
+    /// Ids of the rows the model last took.
+    private(set) var resolvable: Set<Int> = []
+    private var nextID = 0
 
     struct Failure: Error {}
+    struct UnknownSuggestion: Error {}
 
     func search(_ query: String) { searched.append(query) }
     func cancel() { cancels += 1 }
 
     func resolve(_ suggestion: PlaceSuggestion) async throws -> PickedPlace {
+        guard resolvable.contains(suggestion.id) else { throw UnknownSuggestion() }
         if holdResolve {
             return try await withCheckedThrowingContinuation { pendingResolve = $0 }
         }
@@ -28,9 +34,17 @@ final class FakePlaceSearch: PlaceSearchService {
     }
 
     func send(_ query: String, _ titles: [String]) {
-        onUpdate?(.results(query: query, titles.enumerated().map {
-            PlaceSuggestion(id: $0.offset + 1, title: $0.element, subtitle: "Praha")
-        }))
+        let rows = titles.map { title in
+            nextID += 1
+            return PlaceSuggestion(id: nextID, title: title, subtitle: "Praha")
+        }
+        deliver(.results(query: query, rows))
+    }
+
+    /// Reports an update; rows the model takes become the resolvable ones.
+    func deliver(_ update: PlaceSearchUpdate) {
+        let accepted = onUpdate?(update) ?? false
+        if accepted, case .results(_, let rows) = update { resolvable = Set(rows.map(\.id)) }
     }
 }
 
@@ -118,9 +132,7 @@ struct PlaceSearchModelTests {
         model.moveHighlight(by: 1)
         #expect(model.highlightedSuggestion?.title == "B")
         let spokenBefore = spoken.lines.count
-        fake.onUpdate?(.results(query: "Café", ["B", "A", "C"].enumerated().map {
-            PlaceSuggestion(id: 10 + $0.offset, title: $0.element, subtitle: "Praha")
-        }))
+        fake.send("Café", ["B", "A", "C"])
         #expect(model.highlighted == 0)
         #expect(model.highlightedSuggestion?.title == "B", "↩ still picks the row that was highlighted")
         #expect(spoken.lines.count == spokenBefore, "same query, same count: quiet")
@@ -146,11 +158,11 @@ struct PlaceSearchModelTests {
     @Test func aFailureIsAnnouncedOncePerQuery() async {
         let model = makeModel()
         await type("Café", into: model)
-        fake.onUpdate?(.failed(query: "Café"))
-        fake.onUpdate?(.failed(query: "Café"))
+        fake.deliver(.failed(query: "Café"))
+        fake.deliver(.failed(query: "Café"))
         #expect(spoken.lines.filter { $0 == PlaceSearchModel.failedAnnouncement }.count == 1)
         await type("Café S", into: model)
-        fake.onUpdate?(.failed(query: "Café S"))
+        fake.deliver(.failed(query: "Café S"))
         #expect(spoken.lines.filter { $0 == PlaceSearchModel.failedAnnouncement }.count == 2)
     }
 
@@ -162,7 +174,7 @@ struct PlaceSearchModelTests {
         #expect(spoken.lines.last == "No places found")
         #expect(PlaceSearchModel.statusText(phase: .empty, query: "zzzz", hasRows: false) == "No places found. Done keeps “zzzz” as a note.")
         await type("zzzzy", into: model)
-        fake.onUpdate?(.failed(query: "zzzzy"))
+        fake.deliver(.failed(query: "zzzzy"))
         #expect(model.phase == .failed)
         #expect(model.suggestions.isEmpty)
         #expect(PlaceSearchModel.statusText(phase: .failed, query: "zzzzy", hasRows: false) != nil)
@@ -312,6 +324,17 @@ struct PlaceSearchModelTests {
         #expect(model.suggestions.isEmpty)
     }
 
+    /// A late update the model drops (an older query) does not make the dimmed rows unpickable.
+    @Test func aDimmedRowSurvivesADroppedUpdate() async {
+        let model = makeModel()
+        await type("Caf", into: model)
+        fake.send("Caf", ["Café Slavia"])
+        await type("Café S", into: model)
+        fake.send("Caf", ["Café Louvre"])
+        #expect(model.suggestions.map(\.title) == ["Café Slavia"], "the stale update is dropped")
+        #expect(await model.pick(model.suggestions[0]) == .place(slavia))
+    }
+
     /// One pick at a time: a second one while the first is resolving is refused.
     @Test func aSecondPickWhileResolvingReturnsNil() async {
         fake.holdResolve = true
@@ -340,19 +363,108 @@ struct PlaceSearchModelTests {
     }
 }
 
-/// The service's id → completion table: earlier rows stay resolvable until new results replace
-/// them (a dimmed row keeps working while the next query runs).
+/// The service's id → completion table: the rows on screen stay resolvable until the model takes
+/// newer rows (a dimmed row keeps working while the next query runs, and through updates the model
+/// drops).
 struct SuggestionTableTests {
-    @Test func rowsStayResolvableUntilNewResults() {
+    @Test func rowsStayResolvableUntilTheModelTakesNewRows() {
         var table = SuggestionTable<String>()
         let first = table.publish([(title: "Café Slavia", subtitle: "Praha", handle: "slavia")])
+        table.settle(first, accepted: true)
         #expect(first.map(\.title) == ["Café Slavia"])
-        // A new query was sent; no results yet: the old row still resolves.
         #expect(table.handle(for: first[0]) == "slavia")
+        // An update the model dropped (stale query, a pick resolving): the screen's rows stay.
+        let dropped = table.publish([(title: "Café Louvre", subtitle: "Praha", handle: "louvre")])
+        table.settle(dropped, accepted: false)
+        #expect(table.handle(for: first[0]) == "slavia")
+        #expect(table.handle(for: dropped[0]) == nil)
         let second = table.publish([(title: "Café Savoy", subtitle: "Praha", handle: "savoy"),
                                     (title: "Café Louvre", subtitle: "Praha", handle: "louvre")])
-        #expect(table.handle(for: first[0]) == nil, "pruned once newer results arrive")
+        #expect(table.handle(for: first[0]) == "slavia", "still on screen until the model takes the new rows")
+        table.settle(second, accepted: true)
+        #expect(table.handle(for: first[0]) == nil, "pruned once the model took newer rows")
         #expect(second.map { table.handle(for: $0) } == ["savoy", "louvre"])
         #expect(Set(second.map(\.id)).isDisjoint(with: first.map(\.id)), "fresh ids every time")
+    }
+}
+
+/// Stands in for `MKLocalSearchCompleter`: it starts a search only when the fragment changes value.
+final class FakeCompleter: CompletionSource {
+    var queryFragment = "" {
+        didSet { if queryFragment != oldValue, !queryFragment.isEmpty { runs.append(queryFragment) } }
+    }
+    /// Fragments a search ran for.
+    var runs: [String] = []
+    var cancels = 0
+    var completions: [(title: String, subtitle: String, handle: String)] = []
+    func cancel() { cancels += 1 }
+}
+
+/// `MapsPlaceSearch`'s completer half (`CompletionFeed`), against the fake completer.
+@MainActor
+struct CompletionFeedTests {
+    let completer = FakeCompleter()
+    let feed: CompletionFeed<FakeCompleter>
+    let log = Log()
+
+    @MainActor final class Log {
+        var updates: [PlaceSearchUpdate] = []
+        var accept = true
+    }
+
+    init() {
+        feed = CompletionFeed(source: completer)
+        let log = log
+        feed.onUpdate = { update in
+            log.updates.append(update)
+            return log.accept
+        }
+    }
+
+    /// Retyping the query after the field closed (cancel) searches again instead of sticking at
+    /// "Searching Apple Maps…".
+    @Test func theSameQueryAfterACancelSearchesAgain() {
+        feed.search("Café")
+        completer.completions = [(title: "Café Slavia", subtitle: "Praha", handle: "slavia")]
+        feed.publishResults()
+        feed.cancel()
+        feed.search("Café")
+        #expect(completer.runs == ["Café", "Café"])
+    }
+
+    /// The same fragment sent again without a cancel (typed away and back inside the debounce):
+    /// the completer will not call back, so its current results are reported again.
+    @Test func theSameQueryWithoutACancelRepublishes() {
+        feed.search("Café")
+        completer.completions = [(title: "Café Slavia", subtitle: "Praha", handle: "slavia")]
+        feed.publishResults()
+        let before = log.updates.count
+        feed.search("Café")
+        #expect(log.updates.count == before + 1)
+        guard case .results(let q, let rows)? = log.updates.last else { Issue.record("expected results"); return }
+        #expect(q == "Café" && rows.map(\.title) == ["Café Slavia"])
+    }
+
+    /// Results the model drops (another query is on screen) leave the shown rows resolvable.
+    @Test func droppedResultsKeepTheShownRowsResolvable() {
+        feed.search("Caf")
+        completer.completions = [(title: "Café Slavia", subtitle: "Praha", handle: "slavia")]
+        feed.publishResults()
+        guard case .results(_, let shown)? = log.updates.last else { Issue.record("expected results"); return }
+        feed.search("Café S")
+        log.accept = false
+        completer.completions = [(title: "Café Savoy", subtitle: "Praha", handle: "savoy")]
+        feed.publishResults()
+        #expect(feed.handle(for: shown[0]) == "slavia")
+        log.accept = true
+        feed.publishResults()
+        #expect(feed.handle(for: shown[0]) == nil)
+    }
+
+    @Test func failuresAreTaggedWithTheFragment() {
+        feed.search("zzzz")
+        feed.publishFailure(nothingFound: true)
+        feed.publishFailure(nothingFound: false)
+        #expect(log.updates == [.results(query: "zzzz", []), .failed(query: "zzzz")])
     }
 }

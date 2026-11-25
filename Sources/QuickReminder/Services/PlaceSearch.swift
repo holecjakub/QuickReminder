@@ -10,20 +10,29 @@ struct PlaceSuggestion: Identifiable, Equatable, Sendable {
     let subtitle: String
 }
 
-/// The service's id → completion table. A new query does not empty it: the previous rows stay on
-/// screen (dimmed) and pickable until the new results arrive, which then replace the table.
+/// The service's id → completion table. A new query does not empty it: the rows on screen stay
+/// (dimmed) and pickable until the model takes newer rows; results the model drops (an older query,
+/// a pick resolving) leave them as they are.
 struct SuggestionTable<Handle> {
     private var handles: [Int: Handle] = [:]
+    /// The rows the model last took: the ones on screen.
+    private var shownIDs: Set<Int> = []
     private var nextID = 0
 
-    /// New rows for the current results; rows of earlier results can no longer be resolved.
+    /// Rows (fresh ids) for new results, resolvable next to the shown ones until `settle`.
     mutating func publish(_ entries: [(title: String, subtitle: String, handle: Handle)]) -> [PlaceSuggestion] {
-        handles.removeAll(keepingCapacity: true)
-        return entries.map { entry in
+        entries.map { entry in
             nextID += 1
             handles[nextID] = entry.handle
             return PlaceSuggestion(id: nextID, title: entry.title, subtitle: entry.subtitle)
         }
+    }
+
+    /// The model took `rows` (they replace the shown ones) or dropped them (the shown ones stay);
+    /// every other handle goes.
+    mutating func settle(_ rows: [PlaceSuggestion], accepted: Bool) {
+        if accepted { shownIDs = Set(rows.map(\.id)) }
+        handles = handles.filter { shownIDs.contains($0.key) }
     }
 
     func handle(for suggestion: PlaceSuggestion) -> Handle? { handles[suggestion.id] }
@@ -36,10 +45,11 @@ enum PlaceSearchUpdate: Equatable, Sendable {
 }
 
 /// The Apple Maps calls behind the Location field (`MapsPlaceSearch`; fakes in the tests).
-/// Completions arrive through `onUpdate`, tagged with the query they belong to.
+/// Completions arrive through `onUpdate`, tagged with the query they belong to; it returns true
+/// when the model took the rows (they are on screen now and must stay resolvable).
 @MainActor
 protocol PlaceSearchService: AnyObject {
-    var onUpdate: ((PlaceSearchUpdate) -> Void)? { get set }
+    var onUpdate: ((PlaceSearchUpdate) -> Bool)? { get set }
     /// Starts (or replaces) the completion search for `query`.
     func search(_ query: String)
     /// Stops the completion search; nothing more is reported for the old query.
@@ -122,7 +132,7 @@ final class PlaceSearchModel {
     private func ensureService() -> PlaceSearchService {
         if let service { return service }
         let made = makeService()
-        made.onUpdate = { [weak self] update in self?.receive(update) }
+        made.onUpdate = { [weak self] update in self?.receive(update) ?? false }
         service = made
         return made
     }
@@ -195,12 +205,13 @@ final class PlaceSearchModel {
         if phase == .searching || phase == .resolving { phase = suggestions.isEmpty ? .idle : .results }
     }
 
-    private func receive(_ update: PlaceSearchUpdate) {
+    /// true = the rows were taken (they are on screen now).
+    private func receive(_ update: PlaceSearchUpdate) -> Bool {
         // Only the query on screen counts, and not once a pick or a newer query took over.
-        guard phase == .searching || phase == .results || phase == .empty || phase == .failed else { return }
+        guard phase == .searching || phase == .results || phase == .empty || phase == .failed else { return false }
         switch update {
         case .results(let q, let items):
-            guard q == query else { return }
+            guard q == query else { return false }
             let rows = Array(items.prefix(Self.maxRows))
             // Refinements of the same query come with fresh ids: the highlight follows the row the
             // user saw (same label), so ↩ still picks it; it is dropped only when that row is gone.
@@ -215,8 +226,9 @@ final class PlaceSearchModel {
                 announce(Self.resultsAnnouncement(count: rows.count, withHint: !toldHowToChoose))
                 if !rows.isEmpty { toldHowToChoose = true }
             }
+            return true
         case .failed(let q):
-            guard q == query else { return }
+            guard q == query else { return false }
             suggestions = []
             phase = .failed
             setHighlight(nil, announce: false)
@@ -224,6 +236,7 @@ final class PlaceSearchModel {
                 failureAnnouncedFor = q
                 announce(Self.failedAnnouncement)
             }
+            return false
         }
     }
 
