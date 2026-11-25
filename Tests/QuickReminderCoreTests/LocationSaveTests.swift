@@ -26,7 +26,8 @@ struct LocationSavePlanTests {
         #expect(plan == .structured(LocationAlarmSpec(title: "Café Slavia, Smetanovo nábřeží 1012/2, Praha",
                                                       latitude: 50.0815, longitude: 14.4136,
                                                       radius: 100, proximity: .arriving)))
-        #expect(plan.noteLineText == nil, "no 📍 line next to a real location")
+        #expect(plan.noteLineText == "Café Slavia, Smetanovo nábřeží 1012/2, Praha",
+                "the 📍 line is kept too, for lists that drop location alarms (Exchange, CalDAV)")
         l.proximity = .leaving
         guard case .structured(let spec) = LocationSavePlan.plan(for: l) else { Issue.record("expected structured"); return }
         #expect(spec.proximity == .leaving)
@@ -61,11 +62,6 @@ struct ReminderFillTests {
 
     private let due = Date(timeIntervalSince1970: 1_793_000_000)
     private let prague = TimeZone(identifier: "Europe/Prague")!
-    private var calendar: Calendar {
-        var c = Calendar(identifier: .gregorian)
-        c.timeZone = prague
-        return c
-    }
 
     private func picked(_ proximity: LocationProximity) -> ReminderLocation {
         var l = ReminderLocation(proximity: proximity)
@@ -76,10 +72,12 @@ struct ReminderFillTests {
     @Test func dueDateAndLocationAlarmsCoexist() throws {
         let r = FakeReminder()
         RemindersService.fill(r, notes: "Bring cake", dueDate: due, location: picked(.arriving),
-                              timeZone: prague, calendar: calendar)
-        #expect(r.notes == "Bring cake", "no 📍 line for a picked place")
+                              timeZone: prague)
+        #expect(r.notes == "Bring cake\n📍 Café Slavia, Smetanovo nábřeží 1012/2, Praha",
+                "a picked place keeps the 📍 line next to the location alarm")
         let comps = try #require(r.dueDateComponents)
         #expect(comps.timeZone == prague)
+        #expect(comps.calendar?.identifier == .gregorian, "EventKit reads the components as Gregorian")
         #expect([comps.year, comps.month, comps.day, comps.hour, comps.minute] == [2026, 10, 26, 8, 33],
                 "local Prague wall time, to the minute")
         #expect(comps.second == nil)
@@ -99,7 +97,7 @@ struct ReminderFillTests {
     @Test func leavingIsALeaveAlarm() throws {
         let r = FakeReminder()
         RemindersService.fill(r, notes: "", dueDate: nil, location: picked(.leaving))
-        #expect(r.notes == nil)
+        #expect(r.notes == "📍 Café Slavia, Smetanovo nábřeží 1012/2, Praha")
         #expect(r.dueDateComponents == nil)
         #expect(r.alarms.count == 1)
         #expect(r.alarms.first?.proximity == .leave)
@@ -108,11 +106,22 @@ struct ReminderFillTests {
     @Test func freeTextKeepsTheNoteLineAndAddsNoLocationAlarm() {
         let r = FakeReminder()
         RemindersService.fill(r, notes: "Bring cake", dueDate: due, location: ReminderLocation(text: " Office "),
-                              timeZone: prague, calendar: calendar)
+                              timeZone: prague)
         #expect(r.notes == "Bring cake\n📍 Office")
         #expect(r.alarms.count == 1)
         #expect(r.alarms.first?.structuredLocation == nil)
         #expect(r.alarms.first?.proximity == EKAlarmProximity.none)
+    }
+
+    /// The year is the Gregorian one even when the system calendar is not (Buddhist: 2569).
+    @Test func dueDateIsGregorianWhateverTheSystemCalendar() throws {
+        let r = FakeReminder()
+        RemindersService.fill(r, notes: "", dueDate: due, location: nil, timeZone: prague)
+        let comps = try #require(r.dueDateComponents)
+        #expect(comps.year == 2026)
+        #expect(comps.calendar?.identifier == .gregorian)
+        #expect(comps.calendar?.timeZone == prague)
+        #expect(comps.date == due.addingTimeInterval(-20), "minute precision: 08:33:00 Prague")
     }
 
     @Test func nothingSetWritesNothing() {
