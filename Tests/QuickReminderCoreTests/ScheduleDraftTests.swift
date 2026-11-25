@@ -57,6 +57,28 @@ struct ScheduleDraftTests {
         #expect(pragueString(d.draft) == "2026-10-28 14:30")
     }
 
+    /// The time field takes times only ("14", "1430", "14:30", "14.30", "2pm"); a date phrase
+    /// is rejected instead of silently setting its 9:00.
+    @Test(arguments: ["tomorrow", "zítra", "fri", "+2h", "next week", "abc"])
+    func timeFieldRejectsDates(typed: String) {
+        let d = draft()
+        d.setTime(hour: 15)
+        #expect(!d.applyTypedTime(typed), "\(typed)")
+        #expect(pragueString(d.draft) == "2026-10-24 15:00", "\(typed) leaves the draft alone")
+    }
+
+    @Test(arguments: [
+        ("14", "2026-10-24 14:00"), ("3", "2026-10-24 15:00"), ("06", "2026-10-24 06:00"),
+        ("1430", "2026-10-24 14:30"), ("14:30", "2026-10-24 14:30"), ("14.30", "2026-10-24 14:30"),
+        ("15.11", "2026-10-24 15:11"), ("2pm", "2026-10-24 14:00"), ("2:30 PM", "2026-10-24 14:30"),
+        ("12am", "2026-10-24 00:00"), ("6:00", "2026-10-24 06:00"),
+    ])
+    func timeFieldAcceptsTimes(typed: String, expected: String) {
+        let d = draft()
+        #expect(d.applyTypedTime(typed), "\(typed)")
+        #expect(pragueString(d.draft) == expected, "\(typed)")
+    }
+
     @Test func timeStepsSnapToQuarterHours() {
         let d = draft()
         d.setTime(hour: 9, minute: 7)

@@ -70,11 +70,12 @@ final class ScheduleDraft {
         setFromControls(ScheduleDefaults.at(hour: hour, minute: minute, on: draft, calendar: calendar))
     }
 
-    /// The typed time field ("14", "1430", "14:30", "2pm", read by `ScheduleInput`): its time part
-    /// on the draft's day. false (draft unchanged) when it does not read as a time.
+    /// The typed time field ("14", "1430", "14:30", "2pm", read by `ScheduleInput.resolveTime`):
+    /// its time part on the draft's day. false (draft unchanged) when it is not a time — a date
+    /// phrase such as "tomorrow" is rejected, not turned into its 9:00.
     @discardableResult
     func applyTypedTime(_ typed: String) -> Bool {
-        guard case let .date(time) = ScheduleInput.resolve(typed, now: clock(), calendar: calendar) else { return false }
+        guard case let .date(time) = ScheduleInput.resolveTime(typed, now: clock(), calendar: calendar) else { return false }
         setFromControls(ScheduleDefaults.compose(day: draft, time: time, calendar: calendar))
         return true
     }
