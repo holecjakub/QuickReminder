@@ -107,15 +107,22 @@ final class RemindersService: ObservableObject {
     /// target). The due date gets its time alarm; a picked place gets a location alarm next to it
     /// (`LocationSavePlan.structured`: an `EKStructuredLocation` with coordinates and a radius,
     /// `.enter` for Arriving, `.leave` for Leaving), the way Reminders' own "When arriving / When
-    /// leaving" works, and no `📍` note line. Free text has no coordinates and stays a note line.
+    /// leaving" works, plus the `📍` note line as a fallback for lists that drop location alarms.
+    /// Free text has no coordinates and is only the note line.
+    ///
+    /// The due date's components are Gregorian (with `calendar` set) in `timeZone`, whatever the
+    /// system calendar is: EventKit reads them as Gregorian, so a Buddhist or Japanese system
+    /// calendar would otherwise shift the year.
     nonisolated static func fill(_ target: some ReminderAlarmTarget, notes: String, dueDate: Date?,
-                                 location: ReminderLocation?, timeZone: TimeZone = .current,
-                                 calendar: Calendar = .current) {
+                                 location: ReminderLocation?, timeZone: TimeZone = .current) {
         let plan = LocationSavePlan.plan(for: location)
         target.notes = buildNotes(notes: notes, location: plan.noteLineText)
 
         if let date = dueDate {
-            var comps = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: date)
+            var gregorian = Calendar(identifier: .gregorian)
+            gregorian.timeZone = timeZone
+            var comps = gregorian.dateComponents([.year, .month, .day, .hour, .minute], from: date)
+            comps.calendar = gregorian
             comps.timeZone = timeZone
             target.dueDateComponents = comps
             target.addAlarm(EKAlarm(absoluteDate: date))
@@ -147,8 +154,8 @@ final class RemindersService: ObservableObject {
         }
     }
 
-    /// Notes as saved: the notes, then a free-text location as `📍 …` (`LocationSavePlan.noteLine`;
-    /// a picked place is a real location instead). The location is trimmed here too, so the
+    /// Notes as saved: the notes, then the location as `📍 …` (`LocationSavePlan.noteLineText`: the
+    /// free text, or a picked place's title next to its location alarm). The location is trimmed here too, so the
     /// popover and the in-notch Location section store exactly the same text (whitespace-only means
     /// no location).
     nonisolated static func buildNotes(notes: String, location: String?) -> String? {

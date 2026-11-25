@@ -40,6 +40,22 @@ struct ReminderLocationTests {
         #expect(l.isEmpty && l.place == nil)
         #expect(l.proximity == .leaving)
     }
+
+    /// Whitespace-only text is no location: not shown as set, nothing saved.
+    @Test func whitespaceOnlyIsEmpty() {
+        #expect(ReminderLocation(text: "  \n").isEmpty)
+        #expect(ReminderLocation(text: "  \n").spokenName == nil)
+        #expect(!ReminderLocation(text: " Office ").isEmpty)
+    }
+
+    /// The name VoiceOver labels use (bottom bar, Done): trimmed text, or the place and proximity.
+    @Test func spokenName() {
+        #expect(ReminderLocation().spokenName == nil)
+        #expect(ReminderLocation(text: " Office ").spokenName == "Office")
+        var l = ReminderLocation(proximity: .leaving)
+        l.pick(slavia)
+        #expect(l.spokenName == "Café Slavia, when leaving")
+    }
 }
 
 /// The in-notch Location section's model.
