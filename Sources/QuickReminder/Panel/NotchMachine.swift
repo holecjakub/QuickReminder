@@ -79,6 +79,9 @@ enum NotchEvent: Hashable, Sendable {
     case notchTapped
     /// The in-notch Set Date section opened, closed or toggled its calendar (only while open).
     case sectionChanged(NotchSection)
+    /// The panel lost key status to something else (Cmd-Tab, another app's or our own window,
+    /// Settings opening). Only the open panel reacts: our own resign on save / hide arrives later.
+    case focusLost
 }
 
 /// Outputs, performed by the controller in the order given.
@@ -99,6 +102,10 @@ enum NotchEffect: Hashable, Sendable {
     case setIgnoresMouse(Bool)
     /// Drop the field editor so nothing can save again.
     case resignFirstResponder
+    /// Give key status back to the previous key window at once (the window stays on screen for the
+    /// saved hold / collapse) and refuse it until the next show: no keystroke or key equivalent
+    /// (⌘↩, ⌘D) reaches a panel that is no longer open.
+    case resignKey
 
     // Monitors & notifications
     case installLocalMonitor
@@ -148,7 +155,7 @@ struct NotchMachine: Hashable, Sendable {
     /// In-notch Set Date height of the open panel.
     private(set) var section: NotchSection = .none
 
-    /// Open or saving: the window is key and the local monitor is installed.
+    /// Open or saving: the local monitor is installed (only the open panel is key).
     var isVisible: Bool { phase == .open || phase == .saving }
 
     /// - Parameter pointerOnNotch: whether the pointer currently rests on the physical notch
@@ -177,7 +184,10 @@ struct NotchMachine: Hashable, Sendable {
             phase = .saving
             badgeShown = true
             section = .none   // the saved pill starts from whatever height the blob had
-            return [.setSettled(false), .animateSaving, .setIgnoresMouse(true), .resignFirstResponder, .scheduleSaveHold]
+            // postDidHide: popovers (list, Location) close instead of hanging over the saved pill.
+            // resignKey: the keyboard goes back to the frontmost app now, not after the hold and
+            // collapse (~1.4 s of lost keystrokes); the pill stays on screen meanwhile.
+            return [.postDidHide, .resignFirstResponder, .resignKey, .setSettled(false), .animateSaving, .setIgnoresMouse(true), .scheduleSaveHold]
 
         case .saveHoldElapsed:
             guard phase == .saving else { return [] }
@@ -191,6 +201,9 @@ struct NotchMachine: Hashable, Sendable {
         case .settleTimerFired(let generation):
             guard phase == .open, generation == self.generation else { return [] }
             return [.setSettled(true)]
+
+        case .focusLost:
+            return phase == .open ? close(cancellingHold: true) : []
 
         case .sectionChanged(let expansion):
             guard phase == .open, expansion != section else { return [] }
@@ -230,10 +243,11 @@ struct NotchMachine: Hashable, Sendable {
         case .screenChanged(let hasNotch):
             var effects: [NotchEffect] = [.configureGeometry]
             switch phase {
-            case .open, .saving:
+            case .open, .saving, .closing:
+                // Closing too: the window still has the open canvas, and a reopen within the
+                // collapse keeps it (no switchToOpenCanvas), so it must already sit on the new
+                // screen. The close timer then parks / orders out on the then-current screen.
                 effects.append(.relayoutOpenWindow)
-            case .closing:
-                break   // the close timer parks / orders out on the then-current screen
             case .closed(let parked):
                 if hasNotch {
                     effects.append(park(pointerOnNotch: pointerOnNotch))
@@ -259,8 +273,11 @@ struct NotchMachine: Hashable, Sendable {
         // Already open: nothing to do — except that a show (hotkey menu item, URL scheme, a
         // Raycast / Spotlight reopen) while Set Date is open in the notch returns to the plain
         // panel, through the same transition as Cancel, so NotchState and the view follow.
+        // In every case the panel takes the keyboard back and refocuses: it may have lost key
+        // status (a popover, a menu) and a show is the user asking to type into it.
         guard phase != .open else {
-            return section == .none ? [] : changeSection(to: .none)
+            let reset = section == .none ? [] : changeSection(to: .none)
+            return reset + [.makeKeyAndOrderFront, .scheduleFocusRetries]
         }
         var effects: [NotchEffect] = []
         if hoverDwellPending {
@@ -305,11 +322,15 @@ struct NotchMachine: Hashable, Sendable {
     private mutating func close(cancellingHold: Bool) -> [NotchEffect] {
         var effects: [NotchEffect] = []
         if phase == .saving && cancellingHold { effects.append(.cancelSaveHold) }
+        let wasOpen = phase == .open
         phase = .closing
         section = .none   // the blob collapses from its current height; the section is gone
-        // resignFirstResponder: the panel stays key for the 0.36 s collapse; without it a Return
-        // typed right after Esc would still reach the text view and save the dismissed draft.
-        effects += [.postDidHide, .removeLocalMonitor, .resignFirstResponder, .setIgnoresMouse(true), .setSettled(false), .animateClose, .scheduleClose]
+        // resignFirstResponder + resignKey: nothing may reach the panel during the 0.36 s collapse
+        // (a Return or ⌘↩ right after Esc would save the dismissed draft; a second ⌘↩ under
+        // Reduce Motion a duplicate). From saving, key status already went at the save.
+        effects += [.postDidHide, .removeLocalMonitor, .resignFirstResponder]
+        if wasOpen { effects.append(.resignKey) }
+        effects += [.setIgnoresMouse(true), .setSettled(false), .animateClose, .scheduleClose]
         return effects
     }
 
