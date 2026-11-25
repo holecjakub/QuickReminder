@@ -166,6 +166,59 @@ struct PlaceSearchModelTests {
         #expect(spoken.lines.filter { $0 == PlaceSearchModel.failedAnnouncement }.count == 2)
     }
 
+    /// A failure after a recovery is spoken again (the earlier failure was answered by results).
+    @Test func aFailureIsAnnouncedAgainAfterARecovery() async {
+        let model = makeModel()
+        await type("Café", into: model)
+        fake.deliver(.failed(query: "Café"))
+        fake.send("Café", ["A"])
+        fake.deliver(.failed(query: "Café"))
+        #expect(spoken.lines.filter { $0 == PlaceSearchModel.failedAnnouncement }.count == 2)
+    }
+
+    /// Reopening the field starts the announcements afresh.
+    @Test func reopeningResetsTheAnnouncements() async {
+        let model = makeModel()
+        await type("Café", into: model)
+        fake.deliver(.failed(query: "Café"))
+        model.cancel()
+        model.show("Café", pickedName: nil)
+        await type("Café ", into: model)
+        await type("Café", into: model)
+        fake.deliver(.failed(query: "Café"))
+        #expect(spoken.lines.filter { $0 == PlaceSearchModel.failedAnnouncement }.count == 2)
+    }
+
+    /// Nothing that arrives after the field closed is applied or spoken.
+    @Test func lateUpdatesAfterCancelAreIgnored() async {
+        let model = makeModel()
+        await type("Café", into: model)
+        model.cancel()
+        #expect(model.query == "")
+        let spokenBefore = spoken.lines.count
+        fake.deliver(.failed(query: "Café"))
+        fake.send("Café", ["A"])
+        fake.send("", [])
+        #expect(model.phase == .idle)
+        #expect(model.suggestions.isEmpty)
+        #expect(spoken.lines.count == spokenBefore)
+    }
+
+    /// The pause before Apple Maps is asked is 250 ms.
+    @Test func theDebounceIs250ms() async {
+        let fake = fake
+        let slept = SleepLog()
+        let model = PlaceSearchModel(makeService: { fake }, sleep: { await slept.record($0) }, announce: { _ in })
+        await type("Café", into: model)
+        #expect(await slept.durations == [.milliseconds(250)])
+        #expect(fake.searched == ["Café"])
+    }
+
+    actor SleepLog {
+        var durations: [Duration] = []
+        func record(_ d: Duration) { durations.append(d) }
+    }
+
     @Test func emptyAndFailedStates() async {
         let model = makeModel()
         await type("zzzz", into: model)
@@ -244,15 +297,42 @@ struct PlaceSearchModelTests {
         #expect(model.highlightedSuggestion == nil, "↩ is Done again")
     }
 
-    @Test func newResultsResetTheHighlight() async {
+    /// A keystroke keeps the highlight while its row is still shown (dimmed); the new results drop
+    /// it only when that row is gone.
+    @Test func aKeystrokeKeepsTheHighlightUntilTheRowIsGone() async {
         let model = makeModel()
         await type("Café", into: model)
         fake.send("Café", ["A", "B"])
         model.moveHighlight(by: 1)
         await type("Café S", into: model)
-        #expect(model.highlighted == nil)
+        #expect(model.phase == .searching)
+        #expect(model.highlightedSuggestion?.title == "A", "↩ still picks the dimmed row")
         fake.send("Café S", ["C"])
         #expect(model.highlighted == nil)
+    }
+
+    /// ↓ enters the earlier rows while a newer query runs (they are shown and pickable).
+    @Test func arrowsWorkOnDimmedRowsWhileSearching() async {
+        let model = makeModel()
+        await type("Café", into: model)
+        fake.send("Café", ["A", "B"])
+        await type("Café S", into: model)
+        #expect(model.phase == .searching)
+        #expect(model.moveHighlight(by: 1))
+        #expect(model.highlightedSuggestion?.title == "A")
+        #expect(model.moveHighlight(by: 1))
+        #expect(model.highlightedSuggestion?.title == "B")
+    }
+
+    /// Clearing the field (no rows any more) drops the highlight.
+    @Test func stoppingTheSearchDropsTheHighlight() async {
+        let model = makeModel()
+        await type("Café", into: model)
+        fake.send("Café", ["A", "B"])
+        model.moveHighlight(by: 1)
+        await type("C", into: model)
+        #expect(model.highlighted == nil)
+        #expect(!model.moveHighlight(by: 1))
     }
 
     // MARK: Picking
@@ -350,6 +430,40 @@ struct PlaceSearchModelTests {
         #expect(await pick.value == .place(slavia))
     }
 
+    /// Done / ✓ while a pick resolves wait for it: the place is written first, then the commit runs.
+    @Test func aCommitWaitsForThePickInFlight() async {
+        fake.holdResolve = true
+        let model = makeModel()
+        await type("slav", into: model)
+        fake.send("slav", ["Café Slavia"])
+        let log = SpokenLog()
+        let pick = Task { await model.pick(model.suggestions[0]) { log.lines.append("apply \($0 == .place(slavia))") } }
+        while fake.pendingResolve == nil { await Task.yield() }
+        model.commitWhenSettled { log.lines.append("commit") }
+        #expect(log.lines.isEmpty, "no commit of the typed text while resolving")
+        fake.pendingResolve?.resume(returning: slavia)
+        _ = await pick.value
+        #expect(log.lines == ["apply true", "commit"])
+    }
+
+    /// Nothing resolving: the commit runs at once. Closed meanwhile: the waiting commit is dropped.
+    @Test func aWaitingCommitIsDroppedWhenTheFieldCloses() async {
+        let model = makeModel()
+        let commits = SpokenLog()
+        model.commitWhenSettled { commits.lines.append("commit") }
+        #expect(commits.lines.count == 1)
+        fake.holdResolve = true
+        await type("slav", into: model)
+        fake.send("slav", ["Café Slavia"])
+        let pick = Task { await model.pick(model.suggestions[0]) }
+        while fake.pendingResolve == nil { await Task.yield() }
+        model.commitWhenSettled { commits.lines.append("commit") }
+        model.cancel()
+        fake.pendingResolve?.resume(returning: slavia)
+        #expect(await pick.value == nil)
+        #expect(commits.lines.count == 1)
+    }
+
     @Test func onlyCurrentRowsCanBePicked() async {
         let model = makeModel()
         let stranger = PlaceSuggestion(id: 99, title: "X", subtitle: "")
@@ -360,6 +474,8 @@ struct PlaceSearchModelTests {
         #expect(PlaceSearchModel.rowLabel(PlaceSuggestion(id: 1, title: "Letná", subtitle: "")) == "Letná")
         #expect(PlaceSearchModel.rowLabel(PlaceSuggestion(id: 1, title: "Letná", subtitle: "Praha 7")) == "Letná, Praha 7")
         #expect(PlaceSearchModel.resultsAnnouncement(count: 1) == "1 place found. Down arrow to choose.")
+        #expect(PlaceSearchModel.statusText(phase: .failed, query: "x", hasRows: false) == PlaceSearchModel.failedAnnouncement)
+        #expect(PlaceSearchModel.highlightAnnouncement(PlaceSuggestion(id: 1, title: "Letná", subtitle: ""), position: 1, of: 2) == "Letná, 1 of 2")
     }
 }
 
