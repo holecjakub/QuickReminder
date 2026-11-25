@@ -78,5 +78,9 @@ struct NotchContainerView: View {
             }
         }
         .frame(width: state.canvasSize.width, height: state.canvasSize.height, alignment: .top)
+        // A saved list that no longer exists falls back to the default list.
+        .onChange(of: reminders.calendars.map(\.calendarIdentifier)) { _, ids in
+            selectedListId = ListSelection.repaired(saved: selectedListId, existing: ids)
+        }
     }
 }

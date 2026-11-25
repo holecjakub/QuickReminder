@@ -5,6 +5,8 @@ struct SettingsView: View {
     @ObservedObject private var loginItem = LoginItem.shared
     @AppStorage("selectedListId") private var selectedListId: String = ""
     @AppStorage(SetDateStyle.defaultsKey) private var datePickerStyle: SetDateStyle = .defaultStyle
+    /// Live authorization (granting in System Settings does not touch the service's flags).
+    @State private var hasAccess = RemindersService.shared.hasAccess
 
     var body: some View {
         Form {
@@ -63,7 +65,7 @@ struct SettingsView: View {
                 }
             }
 
-            if remindersService.accessDenied {
+            if !hasAccess {
                 Section {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Reminders access is required.")
@@ -82,9 +84,22 @@ struct SettingsView: View {
         .fixedSize(horizontal: false, vertical: true)
         .onAppear {
             loginItem.refresh()
-            if remindersService.accessGranted {
-                remindersService.loadCalendars()
-            }
+            refreshAccess()
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            refreshAccess()
+        }
+        .onChange(of: remindersService.calendars.map(\.calendarIdentifier)) { _, _ in repairSelection() }
+    }
+
+    private func refreshAccess() {
+        hasAccess = remindersService.hasAccess
+        if hasAccess { remindersService.loadCalendars() }
+        repairSelection()
+    }
+
+    private func repairSelection() {
+        selectedListId = ListSelection.repaired(saved: selectedListId,
+                                                existing: remindersService.calendars.map(\.calendarIdentifier))
     }
 }

@@ -25,13 +25,17 @@ struct NotchFillButtonStyle: ButtonStyle {
             .overlay(shape.strokeBorder(kind == .selected ? accent.opacity(0.8) : .clear, lineWidth: 1))
             .opacity(isEnabled ? 1 : 0.55)
             .scaleEffect(pressed && !reduceMotion ? 0.97 : 1)
-            .animation(HoverMotion.pressAnimation, value: pressed)
+            .animation(reduceMotion ? nil : HoverMotion.pressAnimation, value: pressed)
             .animation(HoverMotion.highlightAnimation, value: hovering)
             .onHover { isHovering in
                 guard isHovering != hovering else { return }
                 hovering = isHovering
                 HoverMotion.updateCursor(hovering: isHovering && isEnabled)
             }
+            .onChange(of: isEnabled) { _, enabled in
+                if hovering { HoverMotion.updateCursor(hovering: enabled) }
+            }
+            .onDisappear { HoverMotion.releaseCursor(wasHovering: &hovering) }
     }
 
     private func fill(pressed: Bool) -> Color {
@@ -67,6 +71,7 @@ struct NotchTextButtonStyle: ButtonStyle {
                 hovering = isHovering
                 HoverMotion.updateCursor(hovering: isHovering)
             }
+            .onDisappear { HoverMotion.releaseCursor(wasHovering: &hovering) }
     }
 }
 

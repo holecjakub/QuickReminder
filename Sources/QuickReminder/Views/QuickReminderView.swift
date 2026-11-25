@@ -37,6 +37,14 @@ struct QuickReminderView: View {
 
 
     @Environment(\.listAccent) private var accent
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// The date / suggestion spring; none with Reduce Motion (SPEC: no spring / blur / scale).
+    private var chipSpring: Animation? { reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.8) }
+    /// Chips fade in place with Reduce Motion instead of sliding up.
+    private var chipTransition: AnyTransition {
+        reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom))
+    }
 
     /// Something Esc should close before the panel (popovers, the in-notch section).
     private var anyPopoverShown: Bool { showListPicker || showLocationField || showSchedulePopover || sectionOpen }
@@ -153,10 +161,23 @@ struct QuickReminderView: View {
             // Hand the keyboard back to the panel's title row once Set Date closes.
             if !isShown { DispatchQueue.main.async { PanelController.shared.restoreKeyFocus() } }
         }
-        .animation(.spring(response: 0.3, dampingFraction: 0.8), value: dueDate != nil)
+        .animation(chipSpring, value: dueDate != nil)
         .animation(.easeOut(duration: 0.18), value: suggestion?.matchedText)
-        .onChange(of: title) { _, newValue in updateSuggestion(for: newValue) }
-        .onChange(of: dueDate) { _, newValue in if newValue == nil { updateSuggestion(for: title) } }
+        .onChange(of: title) { _, newValue in
+            saveErrorText = nil   // editing again: the error no longer hides the chips
+            updateSuggestion(for: newValue)
+        }
+        .onChange(of: dueDate) { _, newValue in
+            saveErrorText = nil
+            if newValue == nil { updateSuggestion(for: title) }
+        }
+        // Long enough to read, then the chip slot is free again.
+        .task(id: saveErrorText) {
+            guard saveErrorText != nil else { return }
+            try? await Task.sleep(for: .seconds(6))
+            guard !Task.isCancelled else { return }
+            saveErrorText = nil
+        }
     }
 
     /// Date chip / suggestion / error slot and the bottom bar (always shown, also while the in-notch
@@ -177,10 +198,10 @@ struct QuickReminderView: View {
                         .transition(.opacity)
                 } else if let date = dueDate {
                     dateChip(date)
-                        .transition(.opacity.combined(with: .move(edge: .bottom)))
+                        .transition(chipTransition)
                 } else if let suggestion {
                     suggestionChip(suggestion)
-                        .transition(.opacity.combined(with: .move(edge: .bottom)))
+                        .transition(chipTransition)
                 }
             }
             .frame(height: Theme.s(26))
@@ -231,7 +252,7 @@ struct QuickReminderView: View {
         // Day-only phrases share the popover's and presets' rule: 9:00, or the next :00/:30 slot
         // for "today" after 9:00.
         let date = s.hasTime ? s.date : ScheduleDefaults.resolveDayOnly(s.date, now: AppClock.now)
-        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+        withAnimation(chipSpring) {
             dueDate = date
         }
         stripSuggestionPhrase()
@@ -243,7 +264,7 @@ struct QuickReminderView: View {
     private func stripSuggestionPhrase() {
         guard let s = suggestion else { return }
         let stripped = NaturalDateParser.removingMatch(from: title, suggestion: s)
-        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { suggestion = nil }
+        withAnimation(chipSpring) { suggestion = nil }
         if !stripped.trimmingCharacters(in: .whitespaces).isEmpty {
             title = stripped
         }
