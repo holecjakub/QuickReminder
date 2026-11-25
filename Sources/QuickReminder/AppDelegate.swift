@@ -58,7 +58,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             button.title = "QR"
         }
-        button.toolTip = "QuickReminder — \(HotkeyManager.shared.shortcut.displayString)"
+        updateToolTip()
+        // The tooltip names the shortcut in force; follow it when it is re-recorded in Settings.
+        NotificationCenter.default.addObserver(forName: .hotkeyShortcutDidChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updateToolTip() }
+        }
 
         let menu = NSMenu()
         menu.addItem(withTitle: "Show Quick Reminder", action: #selector(showPanel), keyEquivalent: "")
@@ -72,6 +76,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item.target = self
         }
         statusItem?.menu = menu
+    }
+
+    private func updateToolTip() {
+        statusItem?.button?.toolTip = "QuickReminder — \(HotkeyManager.shared.shortcut.displayString)"
     }
 
     private func setupHotkey() {
