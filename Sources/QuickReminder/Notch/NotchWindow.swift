@@ -25,7 +25,12 @@ final class NotchWindow: NSPanel {
         acceptsMouseMovedEvents = true
     }
 
-    override var canBecomeKey: Bool { true }
+    /// Set by `PanelController`: true from a show until the panel stops being open. While false the
+    /// window refuses key status, so nothing (a focus retry, a click) can re-key a collapsing panel
+    /// or the saved pill and pull keystrokes / key equivalents away from the frontmost app.
+    var allowsKey = false
+
+    override var canBecomeKey: Bool { allowsKey }
     override var canBecomeMain: Bool { false }
 
     /// Esc while the panel is key.

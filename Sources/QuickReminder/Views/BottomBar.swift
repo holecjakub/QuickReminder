@@ -34,6 +34,7 @@ struct BottomBar: View {
     let saveNamespace: Namespace.ID
     let saveButtonYielded: Bool
     @Environment(\.listAccent) private var accent
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private let iconSize: CGFloat = 18
     private let hitSize: CGFloat = 38
@@ -156,6 +157,7 @@ struct BottomBar: View {
                 initialText: dueDate == nil ? suggestionText : nil,
                 onConsumeSuggestion: onConsumeSuggestion
             )
+            .ownedByPanel()
         }
     }
 
@@ -174,7 +176,7 @@ struct BottomBar: View {
             if pickerStyle == .notch { onToggleLocation() } else { showLocationField = true }
         } label: {
             icon(location.isEmpty ? "location" : "location.fill", active: !location.isEmpty || locationOpen)
-                .contentTransition(.symbolEffect(.replace))
+                .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
                 .background(Circle().fill(accent.opacity(locationOpen ? 0.22 : 0)).padding(Theme.s(3)))
                 .animation(HoverMotion.highlightAnimation, value: locationOpen)
         }
@@ -187,18 +189,21 @@ struct BottomBar: View {
         .accessibilityHint(pickerStyle == .notch ? (locationOpen ? "Hides Location" : "Shows Location below") : "")
         .popover(isPresented: $showLocationField, arrowEdge: .bottom) {
             LocationPopover(location: $location, isPresented: $showLocationField, accent: accent, handoff: handoff)
+                .ownedByPanel()
         }
     }
 
     private var flagButton: some View {
         Button {
-            withAnimation(.spring(response: 0.25, dampingFraction: 0.7)) { flagged.toggle() }
+            withAnimation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.7)) { flagged.toggle() }
         } label: {
             icon(flagged ? "flag.fill" : "flag", active: flagged, activeColor: Theme.flagOrange)
-                .contentTransition(.symbolEffect(.replace))
+                .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
         }
         .buttonStyle(HoverHighlightButtonStyle())
         .accessibilityLabel("Toggle flag")
+        .accessibilityValue(flagged ? "Flagged" : "Not flagged")
+        .accessibilityAddTraits(.isToggle)
     }
 
     // MARK: Save
@@ -236,9 +241,7 @@ struct BottomBar: View {
 
     /// "Add location", "Location, Office", "Location, Café Slavia, when arriving" (a picked place).
     private var locationLabel: String {
-        if location.isEmpty { return "Add location" }
-        if let place = location.place { return "Location, \(place.name), \(location.proximity.phrase)" }
-        return "Location, \(location.text)"
+        location.spokenName.map { "Location, \($0)" } ?? "Add location"
     }
 
     private var saveHelp: String {

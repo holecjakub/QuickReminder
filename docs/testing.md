@@ -10,9 +10,16 @@ State-machine and pure-logic coverage: `NotchMachineTests`, `NotchStateTests`,
 `ScheduleInputTests`, `ScheduleCommitTests`, `ScheduleOpeningTests`, `PresetDetailTests`, `PopUpMenuTests`,
 `NotchMachineScheduleTests`, `MonthGridTests`, `SetDateStyleTests`, `TextRowSubmitTests`,
 `ScheduleDraftTests`, `AccentContrastTests`, `ReminderLocationTests`, `LocationDraftTests`,
-`LocationSavePlanTests`, `ReminderFillTests`, `PlaceSearchModelTests`, `SuggestionTableTests` (see `Tests/QuickReminderCoreTests/`).
+`LocationSavePlanTests`, `ReminderFillTests`, `BuildNotesTests`, `PlaceSearchModelTests`, `SuggestionTableTests`,
+`CompletionFeedTests`, `NaturalDateParserReviewTests`, `HotkeyReservedShortcutTests`,
+`ListSelectionTests`, `TextInputTests`, `ReminderComposerTests`, `ReminderFlagTests`, `SaveErrorNoticeTests` (see `Tests/QuickReminderCoreTests/`).
+The exhaustive `NotchMachine` walk covers section changes and focus loss (23 events,
+23 reachable shapes). `ReminderComposerTests` pin what a save writes (auto-applied
+suggestion, dismissed phrase, day-only rule, phrase re-resolved at the moment of
+Tab / save); `CompletionFeedTests` run `MapsPlaceSearch`'s completer half against a fake
+completer.
 Apple Maps and EventKit stay behind small protocols (`PlaceSearchService`,
-`ReminderAlarmTarget`), so the place search and the save mapping run against fakes:
+`ReminderAlarmTarget`, `ReminderPriorityTarget`, `CompletionSource`), so the place search and the save mapping run against fakes:
 no network, no event store, no reminders created.
 The scheduling tests pin `now` and inject a Europe/Prague calendar (real DST
 days) and cs_CZ / en_US locales. These run

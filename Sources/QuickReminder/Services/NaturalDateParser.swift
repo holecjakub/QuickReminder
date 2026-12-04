@@ -24,29 +24,60 @@ struct DateSuggestion: Equatable, Sendable {
 /// * **"next X" == "X"**: both `friday` and `next friday` resolve to the next occurrence
 ///   *strictly after* today. The same holds for Czech `pátek` / `příští pátek`. This keeps
 ///   the behaviour predictable; the "the friday after the coming one" reading is not implemented.
-/// * **Bare numbers are never times.** `at 2` needs `at` / `v` / `ve`, or am/pm, or a
-///   `:`/`.` minute separator, or a Czech day-part suffix ("v 8 ráno"). So "buy 2 apples",
-///   "iPhone 17" and "call 5 people" produce no match.
-/// * **Ambiguous hours**: without am/pm or a day-part word, hours 1…6 are read as PM
-///   ("at 3" → 15:00, "v půl třetí" → 14:30) while 7…12 are taken literally ("at 9" → 09:00).
-///   An adjacent evening/afternoon day part overrides that for a bare hour below 12, so
-///   "tonight at 8" is 20:00. Hour 12 is left alone even next to an evening word — "v 12 večer"
-///   stays 12:00, because both readings (noon, midnight) are guesses and noon is the safer one.
+/// * **Missing a date beats corrupting a title.** Forms that are also ordinary words or
+///   numbers only count with context:
+///   - **Bare numbers are never times.** `at 2` needs `at` / `v` / `ve` / `od` / `do` / `kolem`,
+///     or am/pm, or a `:` minute separator, or a day-part suffix ("v 8 ráno"). So "buy 2 apples",
+///     "iPhone 17" and "call 5 people" produce no match.
+///   - A **bare hour after a preposition** ("at 5", "ve 3") must end the text or a clause, or sit
+///     next to another date phrase: "call at 5" and "ve 3 zítra" match, "look at 5 houses" and
+///     "byt v 3 patře" do not.
+///   - **Dotted minutes** ("12.30") need a time preposition, am/pm or a day right before them:
+///     "v 12.30" and "zítra 14.30" are times, "Refund 12.50" (also before "tomorrow") is not.
+///     A bare `D.MM` whose second part is 10…12 is a Czech day.month, like the Set Date field
+///     ("zubař 15.11" → 15 Nov, "v 15.11" → 15:11), except right after a day ("zítra 10.12"
+///     → 10:12 that day).
+///   - A **colon** pair is always a time ("15:30", and so "ratio 16:10" too).
+///   - English **day-part words** ("morning", "evening", "night") need a day ("tomorrow
+///     morning") or "in the" / "this" / "at night"; "Good morning email" stays a title. Czech
+///     day parts ("ráno", "večer") stand on their own.
+///   - **Slash dates** must end the text or a clause, follow a date preposition ("on 3/12") or
+///     sit next to another date phrase; "Buy 1/2 kg flour" and "24/7" are never dates.
+/// * **"next X" == "X"**: both `friday` and `next friday` resolve to the next occurrence
+///   *strictly after* today. The same holds for Czech `pátek` / `příští pátek`. This keeps
+///   the behaviour predictable; the "the friday after the coming one" reading is not implemented.
+/// * **Hours**: explicit minutes ("v 6:00", "v 12.30") or a leading zero ("v 05", "at 05:15")
+///   are literal 24-hour times. A bare hour without am/pm or a day part is ambiguous: 1…6 are
+///   read as PM ("at 3" → 15:00, "v půl třetí" → 14:30), 7…12 literally ("at 9" → 09:00).
+///   English "at H:MM" follows the bare-hour rule ("at 3:30" → 15:30), so it agrees with "at 3". An adjacent
+///   day part re-reads any clock time without am/pm or a leading zero: evening / afternoon /
+///   tonight move it to the PM ("tonight at 8" → 20:00, "tonight at 6:30" → 18:30), morning keeps
+///   it AM ("tomorrow morning at 5" → 05:00, "půl třetí ráno" → 02:30). Hour 12 is left alone
+///   even next to an evening word — "v 12 večer" stays 12:00, because both readings (noon,
+///   midnight) are guesses and noon is the safer one.
 /// * **Slash dates** (`3/12`) are read as month/day for English text and day/month when the
 ///   text carries Czech signals (Czech diacritics or a Czech word). Dotted dates (`3.12.`)
 ///   are always day/month.
 /// * **Invalid calendar dates never roll over.** "31. února" / "30.2." produce no match at all
 ///   instead of silently becoming March. "29.2." with no year walks forward to the next leap
-///   year (2028). A written-out year must be a `20xx` within ±10 years of `now`, so
-///   "12 March 1000 items" reads as a plain March 12 and "1000" stays in the title.
+///   year (2028). A written-out year must be a `20xx` within ±10 years of `now`; a spaced year
+///   outside that window is left in the title and the day and month resolve on their own
+///   ("12 March 2099 units" → 12 March, "2099 units" stays). A year glued into a dotted date
+///   ("12.3.2040") makes the whole date invalid.
 /// * **Missing year** → the first valid occurrence from this year up to +8 years that is not
 ///   in the past.
-/// * **Time without a day** that already lies in the past today rolls over to tomorrow.
+/// * **Past times**: a time without a day that already lies in the past today rolls over to
+///   tomorrow. A named day keeps the day the user said ("today at 8" in the evening stays
+///   today). A bare "tonight" after 20:00 is the next :00 / :30 at least 15 minutes ahead
+///   (`ScheduleDefaults.nextSlot`).
+/// * **DST**: a time that does not exist on a spring-forward day shifts by the gap (02:30 →
+///   03:30), through `ScheduleDefaults.at`, exactly like the Set Date controls.
 /// * Day-sized relative offsets ("in 3 days", "za týden") return the start of that day with
 ///   `hasTime == false`; hour/minute offsets keep the exact time. A day-sized offset merges
-///   with an adjacent time ("in 2 days at 3pm").
+///   with an adjacent time on either side ("in 2 days at 3pm", "at 3pm in 2 days").
 /// * Only the RIGHT-MOST phrase is returned, so "Call mom tomorrow 2pm" strips the tail.
-///   A time only merges with a day that is directly ADJACENT to it, so in "tomorrow buy milk
+///   One phrase is a run of directly ADJACENT pieces, at most one each of a day, a day part and
+///   a clock time ("tomorrow morning at 9", "zítra večer v 8"), so in "tomorrow buy milk
 ///   at 2pm" the 2pm is resolved on its own (today/tomorrow by clock) and "tomorrow" stays in
 ///   the title. Keeping the merge strictly adjacent is what makes the stripped title predictable.
 enum NaturalDateParser {
@@ -65,49 +96,27 @@ enum NaturalDateParser {
         let czech = looksCzech(original: text, normalized: normalized)
 
         let offsets = offsetCandidates(normalized, now: now, calendar: calendar)
-        let days = dayCandidates(normalized, now: now, calendar: calendar, czech: czech)
+        let allDays = dayCandidates(normalized, now: now, calendar: calendar, czech: czech)
             .filter { !overlaps($0.range, offsets) }
+        // "zítra 10.12": right after a day, a bare D.10–D.12 is that day's time, not a second date.
+        let days = allDays.filter { candidate in
+            !(candidate.isBareDayMonth && allDays.contains { other in
+                !other.isBareDayMonth && adjacent(other.range, candidate.range, in: normalized)
+            })
+        }
         let times = timeCandidates(normalized)
             .filter { !overlaps($0.range, offsets) && !overlaps($0.range, days) }
 
         let all = (offsets + days + times).sorted { $0.range.location < $1.range.location }
-        guard let last = all.last else { return nil }
-        let previous: Candidate? = all.count >= 2 ? all[all.count - 2] : nil
-
-        var range = last.range
-        var date: Date
-        var hasTime: Bool
-
-        switch last.payload {
-        case let .offset(resolved, offsetHasTime):
-            date = resolved
-            hasTime = offsetHasTime
-
-        case let .time(time):
-            if let previous, adjacent(previous.range, range, in: normalized),
-               let day = dayBase(of: previous.payload, calendar: calendar) {
-                range = union(previous.range, range)
-                date = merge(time, with: day, calendar: calendar)
-            } else {
-                date = timeOnly(time, now: now, calendar: calendar)
-            }
-            hasTime = true
-
-        case let .day(day):
-            if let previous, case let .time(time) = previous.payload, adjacent(previous.range, range, in: normalized) {
-                range = union(previous.range, range)
-                date = merge(time, with: day, calendar: calendar)
-                hasTime = true
-            } else if let implied = day.impliedTime {
-                date = apply(implied, to: day.startOfDay, calendar: calendar)
-                hasTime = true
-            } else {
-                date = day.startOfDay
-                hasTime = false
-            }
+        // A phrase made only of pieces that need context and lack it ("look at 5 houses",
+        // "Good morning", "1/2 kg") is an ordinary title word, not a date.
+        let phrases = clustered(all, in: normalized).filter { phrase in
+            phrase.contains { !$0.needsAnchor || $0.anchored }
         }
+        guard let phrase = phrases.last, let first = phrase.first, let last = phrase.last else { return nil }
+        let (date, hasTime) = resolve(phrase, now: now, calendar: calendar)
 
-        guard let swiftRange = Range(range, in: text) else { return nil }
+        guard let swiftRange = Range(union(first.range, last.range), in: text) else { return nil }
         return DateSuggestion(date: date,
                               hasTime: hasTime,
                               matchedRange: swiftRange,
@@ -120,13 +129,24 @@ enum NaturalDateParser {
     /// preposition left dangling by the removal ("Review this by friday" → "Review this",
     /// "odevzdat do 5. prosince" → "odevzdat"). Words that carry meaning in a title — "this",
     /// "the", "next", "in" — are always kept, so "check in tomorrow" stays "check in".
-    /// Punctuation orphaned by the removal is dropped as well: "Buy milk, tomorrow" → "Buy milk".
+    /// Only punctuation attached to the phrase goes with it: a separator right after it
+    /// ("ve 14.30.", "tomorrow, buy milk", "tomorrow!"), one leading into it when it ends the
+    /// title ("Buy milk, tomorrow" → "Buy milk"), and brackets or quotes wrapped around exactly
+    /// the phrase ("Call Bob (tomorrow)"). The rest of the title keeps its punctuation:
+    /// "Call Bob (urgent) tomorrow" → "Call Bob (urgent)", "tomorrow is it done?" → "is it done?".
     static func removingMatch(from text: String, suggestion: DateSuggestion) -> String {
-        let head = String(text[text.startIndex..<suggestion.matchedRange.lowerBound])
+        var head = Substring(text[text.startIndex..<suggestion.matchedRange.lowerBound])
         var tail = Substring(text[suggestion.matchedRange.upperBound...])
+        while head.last?.isWhitespace == true { head.removeLast() }
+        while tail.first?.isWhitespace == true { tail.removeFirst() }
 
+        // "(tomorrow)": the pair wrapped the phrase alone.
+        if let open = head.last, let close = tail.first, closingPair[open] == close {
+            head.removeLast()
+            tail.removeFirst()
+        }
         // "ve 14.30." leaves a lone "." behind; so does "tomorrow, buy milk".
-        while let first = tail.first, first.isWhitespace || danglingPunctuation.contains(first) {
+        while let first = tail.first, first.isWhitespace || separatorPunctuation.contains(first) {
             tail.removeFirst()
         }
 
@@ -135,12 +155,13 @@ enum NaturalDateParser {
             let bare = bareWord(last)
             if bare.isEmpty || danglingPrepositions.contains(normalize(bare)) { words.removeLast() }
         }
-        words += tail.split(whereSeparator: { $0.isWhitespace }).map(String.init)
-
-        if let last = words.last {
-            let trimmed = trimmingTrailingPunctuation(last)
-            if trimmed.isEmpty { words.removeLast() } else { words[words.count - 1] = trimmed }
+        // "Buy milk, tomorrow": the comma only led into the phrase that ended the title.
+        if tail.isEmpty, let last = words.last {
+            var trimmed = Substring(last)
+            while let end = trimmed.last, leadInPunctuation.contains(end) { trimmed.removeLast() }
+            if trimmed.isEmpty { words.removeLast() } else { words[words.count - 1] = String(trimmed) }
         }
+        words += tail.split(whereSeparator: { $0.isWhitespace }).map(String.init)
 
         return words.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -150,25 +171,117 @@ enum NaturalDateParser {
     private struct TimeInfo {
         var hour: Int
         var minute: Int
-        /// `false` only for a bare hour ("at 8") that nothing in the phrase pinned down —
-        /// no am/pm, no minutes, no day-part suffix. Such an hour may still be pushed into
-        /// the evening by an adjacent day part ("tonight at 8" → 20:00).
-        var explicit: Bool = true
+        /// The hour as written when nothing in the phrase pinned it down (no am/pm, no day-part
+        /// suffix, no leading zero), so an adjacent day part may re-read it: "tonight at 8" →
+        /// 20:00, "tomorrow morning at 5" → 05:00. nil = `hour` is final.
+        var flexibleHour: Int?
     }
 
     private struct DayInfo {
         var startOfDay: Date
+        /// "tonight" carries its own time (20:00).
         var impliedTime: TimeInfo?
     }
 
     private struct Candidate {
         enum Payload {
             case day(DayInfo)
-            case time(TimeInfo)
+            /// A clock time: "at 9", "14:30", "půl třetí", "noon".
+            case clock(TimeInfo)
+            /// A day part: "morning", "večer", "in the evening". Gives its own time, or the
+            /// context for an adjacent clock time.
+            case dayPart(TimeInfo)
             case offset(Date, Bool)
         }
         var range: NSRange
         var payload: Payload
+        /// Also an ordinary word or number ("at 5", "morning", "1/2"): only a date when
+        /// `anchored` or next to a piece that does not need an anchor.
+        var needsAnchor = false
+        var anchored = false
+        /// Dotted minutes with nothing in front ("14.30"): a time only right after a day or day
+        /// part ("zítra 14.30"); anywhere else ("Refund 12.50") it is dropped.
+        var needsPrecedingDay = false
+        /// A bare "15.11" day.month, which yields to the time reading right after a day.
+        var isBareDayMonth = false
+
+        /// The slot a piece fills in a phrase; a phrase holds at most one of each.
+        var slot: Int {
+            switch payload {
+            case .day: return 0
+            case let .offset(_, hasTime): return hasTime ? 3 : 0
+            case .dayPart: return 1
+            case .clock: return 2
+            }
+        }
+    }
+
+    /// Groups the sorted candidates into phrases: runs of adjacent pieces, at most one per slot.
+    /// An exact hour/minute offset ("in 2 hours") never merges.
+    private static func clustered(_ candidates: [Candidate], in normalized: String) -> [[Candidate]] {
+        var phrases: [[Candidate]] = []
+        for candidate in candidates {
+            if var phrase = phrases.last, let previous = phrase.last,
+               adjacent(previous.range, candidate.range, in: normalized),
+               candidate.slot != 3, !phrase.contains(where: { $0.slot == 3 || $0.slot == candidate.slot }),
+               !candidate.needsPrecedingDay || previous.slot <= 1 {
+                phrase.append(candidate)
+                phrases[phrases.count - 1] = phrase
+            } else if !candidate.needsPrecedingDay {
+                phrases.append([candidate])
+            }
+        }
+        return phrases
+    }
+
+    /// The date a phrase stands for, and whether it carries a time.
+    private static func resolve(_ phrase: [Candidate], now: Date, calendar: Calendar) -> (Date, Bool) {
+        var day: DayInfo?
+        var part: TimeInfo?
+        var clock: TimeInfo?
+        for piece in phrase {
+            switch piece.payload {
+            case let .offset(date, true):
+                return (date, true)
+            case let .offset(date, false):
+                day = DayInfo(startOfDay: calendar.startOfDay(for: date), impliedTime: nil)
+            case let .day(info):
+                day = info
+            case let .dayPart(time):
+                part = time
+            case let .clock(time):
+                clock = time
+            }
+        }
+
+        if let clock {
+            let time = reading(clock, in: part ?? day?.impliedTime)
+            if let day { return (apply(time, to: day.startOfDay, calendar: calendar), true) }
+            return (timeOnly(time, now: now, calendar: calendar), true)
+        }
+        if let part {
+            if let day { return (apply(part, to: day.startOfDay, calendar: calendar), true) }
+            return (timeOnly(part, now: now, calendar: calendar), true)
+        }
+        guard let day else { return (now, false) }   // unreachable: a phrase has a piece
+        if let implied = day.impliedTime {
+            // "tonight" once 20:00 has passed: the next slot, never a time in the past.
+            let date = apply(implied, to: day.startOfDay, calendar: calendar)
+            return (date > now ? date : ScheduleDefaults.nextSlot(after: now, calendar: calendar), true)
+        }
+        return (day.startOfDay, false)
+    }
+
+    /// A clock time read in the light of an adjacent day part (see the type doc).
+    private static func reading(_ time: TimeInfo, in context: TimeInfo?) -> TimeInfo {
+        guard let written = time.flexibleHour, let context else { return time }
+        var time = time
+        if context.hour > 12 {
+            time.hour = written < 12 ? written + 12 : written
+        } else if (1...11).contains(context.hour) {
+            time.hour = written
+        }
+        return time
     }
 
     // MARK: - Normalisation
@@ -199,6 +312,22 @@ enum NaturalDateParser {
         ",", ".", ";", ":", "!", "?", "-", "–", "—", "(", ")", "[", "]", "{", "}", "\"", "'"
     ]
 
+    /// Punctuation directly after a removed phrase that belonged to it ("tomorrow, …", "14.30.").
+    private static let separatorPunctuation: Set<Character> = [",", ".", ";", ":", "!", "?", "-", "–", "—"]
+
+    /// Punctuation that only led into a phrase that ended the title ("Buy milk, tomorrow").
+    private static let leadInPunctuation: Set<Character> = [",", ";", ":", "-", "–", "—"]
+
+    /// Brackets and quotes that may wrap exactly the phrase ("Call Bob (tomorrow)").
+    private static let closingPair: [Character: Character] = [
+        "(": ")", "[": "]", "{": "}", "\"": "\"", "'": "'", "„": "“", "“": "”"
+    ]
+
+    /// Words that make a following slash date a date ("on 3/12", "do 3/12").
+    private static let datePrepositions: Set<String> = [
+        "on", "by", "until", "till", "due", "for", "do", "na", "od", "k", "ke"
+    ]
+
     /// Words that are meaningless on their own once the date phrase after them is gone.
     /// Deliberately NO determiners or adverbs ("the", "this", "next", "in", "tento", "příští"):
     /// those are ordinary title words and removing them mangled titles like "check in tomorrow".
@@ -214,11 +343,6 @@ enum NaturalDateParser {
         return String(slice)
     }
 
-    private static func trimmingTrailingPunctuation(_ word: String) -> String {
-        var trimmed = Substring(word)
-        while let last = trimmed.last, danglingPunctuation.contains(last) { trimmed.removeLast() }
-        return String(trimmed)
-    }
 
     private static let czechHintWords: Set<String> = [
         "zitra", "zejtra", "dnes", "dneska", "pozitri", "vcera",
@@ -382,6 +506,20 @@ enum NaturalDateParser {
         "(?<![\\p{L}\\d.])(\\d{1,2})\\.\\s?(\\d{1,2})\\.(?:\\s?(" + yearPattern + "))?(?![\\d])"
     )
 
+    /// "15.11", "1.12" with no trailing dot: 1 = a time preposition (then it is a time, not a
+    /// date), 2 = day, 3 = the two-digit second part.
+    private static let bareDayMonthRegex = makeRegex(
+        "(?<![\\p{L}\\d.])(?:(at|v|ve|od|do|kolem)\\s+)?(\\d{1,2})\\.(\\d{2})(?!\\d|\\.\\d)"
+    )
+
+    /// `D.MM` without a trailing dot reads as a Czech day.month when the second part is 10…12
+    /// and the first a day ("15.11", "24.12", "1.12"); anything else ("14.30", "8.05") is not a
+    /// date. Shared with the Set Date field (`ScheduleInput`) so the title and the field agree.
+    static func isBareDayMonth(day: Int, secondPart: Substring) -> Bool {
+        guard secondPart.count == 2, let month = Int(secondPart) else { return false }
+        return (1...31).contains(day) && (10...12).contains(month)
+    }
+
     /// "3/12", "3/12/2026"
     private static let slashDateRegex = makeRegex(
         "(?<![\\p{L}\\d/])(\\d{1,2})/(\\d{1,2})(?:/(" + yearPattern + "))?(?![\\d/])"
@@ -399,9 +537,12 @@ enum NaturalDateParser {
         + "(?:,?\\s+(" + yearPattern + ")(?!\\d))?"
     )
 
+    /// Groups 1–2 and 6: day parts that stand alone; 3–5: fixed clock times; 7: an English
+    /// day-part word that is also an ordinary word, a date only next to a day.
     private static let timeWordRegex = makeRegex(
         boundaryBefore
-        + "(?:in\\s+the\\s+(morning|afternoon|evening)"
+        + "(?:(?:in\\s+the|this)\\s+(morning|afternoon|evening)"
+        + "|at\\s+(night)"
         + "|(?:at\\s+)?(noon|midnight)"
         + "|(?:v\\s+)?(poledne)"
         + "|(?:o\\s+)?(pulnoci|pulnoc)"
@@ -422,12 +563,13 @@ enum NaturalDateParser {
         + "(?:\\s+" + dayPartSuffixPattern + ")?"
     )
 
-    /// 1: at/v/ve  2: hour  3: minutes after ':'  4: minutes after '.'  5: am/pm  6: day-part suffix
+    /// 1: at/v/ve/od/do/kolem  2: hour  3: minutes after ':'  4: minutes after '.'  5: am/pm
+    /// 6: day-part suffix
     ///
     /// The minute lookahead `(?!\d|\.\d)` tolerates a sentence-final period ("ve 14.30.") while
     /// still refusing the middle of a dotted date ("12.30.2026").
     private static let numericTimeRegex = makeRegex(
-        "(?<![\\p{L}\\d])(?:(at|v|ve)\\s+)?(\\d{1,2})(?::(\\d{2})|\\.(\\d{2})(?!\\d|\\.\\d))?(?!\\d)"
+        "(?<![\\p{L}\\d])(?:(at|v|ve|od|do|kolem)\\s+)?(\\d{1,2})(?::(\\d{2})|\\.(\\d{2})(?!\\d|\\.\\d))?(?!\\d)"
         + "(?:\\s*(am|pm)(?![\\p{L}]))?"
         + "(?:\\s+" + dayPartSuffixPattern + ")?"
     )
@@ -468,36 +610,84 @@ enum NaturalDateParser {
             }
         }
 
+        for match in matches(bareDayMonthRegex, text) {
+            // After a time preposition "v 15.11" is 15:11 (`timeCandidates`).
+            guard group(match, 1, in: text) == nil,
+                  let day = group(match, 2, in: text).flatMap(Int.init),
+                  let second = group(match, 3, in: text),
+                  isBareDayMonth(day: day, secondPart: Substring(second)),
+                  let month = Int(second),
+                  let date = resolveDate(day: day, month: month, year: nil, now: now, calendar: calendar) else { continue }
+            found.append(Candidate(range: match.range, payload: .day(DayInfo(startOfDay: date, impliedTime: nil)),
+                                   isBareDayMonth: true))
+        }
+
         for match in matches(slashDateRegex, text) {
             guard let first = group(match, 1, in: text).flatMap(Int.init),
-                  let second = group(match, 2, in: text).flatMap(Int.init) else { continue }
+                  let second = group(match, 2, in: text).flatMap(Int.init),
+                  !(first == 24 && second == 7) else { continue }   // "24/7" is never a date
             let year = group(match, 3, in: text).flatMap(Int.init)
             let day = czech ? first : second
             let month = czech ? second : first
             if let date = resolveDate(day: day, month: month, year: year, now: now, calendar: calendar) {
-                found.append(Candidate(range: match.range, payload: .day(DayInfo(startOfDay: date, impliedTime: nil))))
+                // "1/2 kg" is a fraction: a slash date needs a clause end, a date preposition
+                // or an adjacent date phrase.
+                let anchored = endsClause(match.range, in: text) || followsDatePreposition(match.range, in: text)
+                found.append(Candidate(range: match.range, payload: .day(DayInfo(startOfDay: date, impliedTime: nil)),
+                                       needsAnchor: true, anchored: anchored))
             }
         }
 
         for match in matches(dayMonthRegex, text) {
             guard let day = group(match, 1, in: text).flatMap(Int.init),
                   let name = group(match, 2, in: text), let month = monthNumbers[name] else { continue }
-            let year = group(match, 3, in: text).flatMap(Int.init)
-            if let date = resolveDate(day: day, month: month, year: year, now: now, calendar: calendar) {
-                found.append(Candidate(range: match.range, payload: .day(DayInfo(startOfDay: date, impliedTime: nil))))
+            if let candidate = spacedDate(match, day: day, month: month, in: text, now: now, calendar: calendar) {
+                found.append(candidate)
             }
         }
 
         for match in matches(monthDayRegex, text) {
             guard let name = group(match, 1, in: text), let month = monthNumbers[name],
                   let day = group(match, 2, in: text).flatMap(Int.init) else { continue }
-            let year = group(match, 3, in: text).flatMap(Int.init)
-            if let date = resolveDate(day: day, month: month, year: year, now: now, calendar: calendar) {
-                found.append(Candidate(range: match.range, payload: .day(DayInfo(startOfDay: date, impliedTime: nil))))
+            if let candidate = spacedDate(match, day: day, month: month, in: text, now: now, calendar: calendar) {
+                found.append(candidate)
             }
         }
 
         return dedupe(found)
+    }
+
+    /// "12 March 2027" / "March 12, 2027" (year in group 3). A written-out year outside the
+    /// window is not part of the phrase: "12 March 2099 units" is 12 March, "2099 units" stays.
+    private static func spacedDate(_ match: NSTextCheckingResult, day: Int, month: Int, in text: String,
+                                   now: Date, calendar: Calendar) -> Candidate? {
+        let year = group(match, 3, in: text).flatMap(Int.init)
+        if let date = resolveDate(day: day, month: month, year: year, now: now, calendar: calendar) {
+            return Candidate(range: match.range, payload: .day(DayInfo(startOfDay: date, impliedTime: nil)))
+        }
+        guard let year, !yearInWindow(year, now: now, calendar: calendar),
+              let date = resolveDate(day: day, month: month, year: nil, now: now, calendar: calendar) else { return nil }
+        // Cut the phrase before the year and the ", " / " " that led to it.
+        let units = Array(text.utf16)
+        var end = match.range(at: 3).location
+        while end > match.range.location, [0x20, 0x2C, 0x09, 0xA0].contains(units[end - 1]) { end -= 1 }
+        return Candidate(range: NSRange(location: match.range.location, length: end - match.range.location),
+                         payload: .day(DayInfo(startOfDay: date, impliedTime: nil)))
+    }
+
+    /// Only whitespace, then the end of the text or punctuation, follows `range`.
+    private static func endsClause(_ range: NSRange, in text: String) -> Bool {
+        let end = range.location + range.length
+        guard let rest = Range(NSRange(location: end, length: text.utf16.count - end), in: text) else { return false }
+        guard let next = text[rest].first(where: { !$0.isWhitespace }) else { return true }
+        return !next.isLetter && !next.isNumber
+    }
+
+    /// The word right before `range` is a date preposition ("on 3/12").
+    private static func followsDatePreposition(_ range: NSRange, in text: String) -> Bool {
+        guard let head = Range(NSRange(location: 0, length: range.location), in: text),
+              let word = text[head].split(whereSeparator: { $0.isWhitespace }).last else { return false }
+        return datePrepositions.contains(bareWord(String(word)))
     }
 
     private static func relativeDay(_ phrase: String, now: Date, calendar: Calendar) -> DayInfo? {
@@ -544,6 +734,10 @@ enum NaturalDateParser {
     /// How far a written-out year may sit from today before it is treated as a stray number.
     private static let yearWindow = 10
 
+    private static func yearInWindow(_ year: Int, now: Date, calendar: Calendar) -> Bool {
+        abs(year - calendar.component(.year, from: now)) <= yearWindow
+    }
+
     /// Resolves a day/month(/year) triple, or nil when the combination is not a real date.
     /// The components are round-tripped through the calendar so "31. února" is rejected rather
     /// than silently rolled over into March.
@@ -564,7 +758,7 @@ enum NaturalDateParser {
         }
 
         if let year {
-            guard abs(year - thisYear) <= yearWindow, let date = exactDate(in: year), date >= today else { return nil }
+            guard yearInWindow(year, now: now, calendar: calendar), let date = exactDate(in: year), date >= today else { return nil }
             return date
         }
 
@@ -588,39 +782,63 @@ enum NaturalDateParser {
 
             // A bare number is never a time.
             guard prefix != nil || meridiem != nil || minuteText != nil || suffix != nil else { continue }
+            // "Refund 12.50": dotted minutes need a preposition, am/pm, a day-part suffix or a
+            // day right before them ("zítra 14.30", see `clustered`).
+            let needsPrecedingDay = group(match, 4, in: text) != nil && prefix == nil && meridiem == nil && suffix == nil
             let minute = minuteText.flatMap(Int.init) ?? 0
             guard minute < 60, hour <= 23 else { continue }
 
+            // Explicit minutes or a leading zero ("6:00", "v 05") is a literal 24-hour time.
+            let leadingZero = hourText.count == 2 && hourText.hasPrefix("0")
+            var flexibleHour: Int?
             if let meridiem {
                 guard hour >= 1, hour <= 12 else { continue }
                 if meridiem == "pm" { hour = hour == 12 ? 12 : hour + 12 }
                 if meridiem == "am" { hour = hour == 12 ? 0 : hour }
             } else if let suffix {
                 hour = shifted(hour, by: suffix)
-            } else {
-                hour = disambiguate(hour)
+            } else if !leadingZero {
+                flexibleHour = hour
+                // English "at 3:30" reads like "at 3" (15:30); Czech "v 6:00" is literal.
+                if minuteText == nil || prefix == "at" { hour = disambiguate(hour) }
             }
             guard hour <= 23 else { continue }
-            let explicit = meridiem != nil || minuteText != nil || suffix != nil
+            // "at 5" alone is also "look at 5 houses": it needs a clause end or a neighbour.
+            let bareHour = minuteText == nil && meridiem == nil && suffix == nil
             found.append(Candidate(range: match.range,
-                                   payload: .time(TimeInfo(hour: hour, minute: minute, explicit: explicit))))
+                                   payload: .clock(TimeInfo(hour: hour, minute: minute, flexibleHour: flexibleHour)),
+                                   needsAnchor: bareHour,
+                                   anchored: bareHour && endsClause(match.range, in: text),
+                                   needsPrecedingDay: needsPrecedingDay))
         }
 
         for match in matches(halfHourRegex, text) {
             guard let name = group(match, 1, in: text), let ordinal = czechHalfOrdinals[name] else { continue }
             // "půl jedné" is half past twelve, otherwise "půl N" is half past N-1.
-            var hour = ordinal == 1 ? 12 : disambiguate(ordinal - 1)
-            if let suffix = group(match, 2, in: text) { hour = shifted(hour, by: suffix) }
-            found.append(Candidate(range: match.range, payload: .time(TimeInfo(hour: hour, minute: 30))))
+            let time: TimeInfo
+            if ordinal == 1 {
+                time = TimeInfo(hour: 12, minute: 30)
+            } else if let suffix = group(match, 2, in: text) {
+                // The suffix reads the hour as written: "půl třetí ráno" → 2:30.
+                time = TimeInfo(hour: shifted(ordinal - 1, by: suffix), minute: 30)
+            } else {
+                time = TimeInfo(hour: disambiguate(ordinal - 1), minute: 30, flexibleHour: ordinal - 1)
+            }
+            found.append(Candidate(range: match.range, payload: .clock(time)))
         }
 
         for match in matches(timeWordRegex, text) {
-            var key: String?
-            for index in 1..<match.numberOfRanges where key == nil {
-                key = group(match, index, in: text)
+            guard let index = (1..<match.numberOfRanges).first(where: { match.range(at: $0).location != NSNotFound }),
+                  let key = group(match, index, in: text), let time = dayPartTimes[key] else { continue }
+            switch index {
+            case 3, 4, 5:
+                found.append(Candidate(range: match.range, payload: .clock(time)))
+            case 7:
+                // "Good morning", "evening dress": an English day part needs a day next to it.
+                found.append(Candidate(range: match.range, payload: .dayPart(time), needsAnchor: true))
+            default:
+                found.append(Candidate(range: match.range, payload: .dayPart(time)))
             }
-            guard let key, let time = dayPartTimes[key] else { continue }
-            found.append(Candidate(range: match.range, payload: .time(time)))
         }
 
         return dedupe(found)
@@ -650,33 +868,11 @@ enum NaturalDateParser {
         return (part.hour >= 12 && hour < 12) ? hour + 12 : hour
     }
 
-    /// The day a time candidate can attach itself to, if the neighbouring candidate offers one.
-    private static func dayBase(of payload: Candidate.Payload, calendar: Calendar) -> DayInfo? {
-        switch payload {
-        case let .day(day):
-            return day
-        case let .offset(date, hasTime):
-            // "in 2 days at 3pm": a day-sized offset is just a day, so it merges like one.
-            return hasTime ? nil : DayInfo(startOfDay: calendar.startOfDay(for: date), impliedTime: nil)
-        case .time:
-            return nil
-        }
-    }
-
-    /// Applies a time to a day, letting an evening/afternoon day part disambiguate a bare hour.
-    private static func merge(_ time: TimeInfo, with day: DayInfo, calendar: Calendar) -> Date {
-        var time = time
-        if !time.explicit, time.hour < 12, let implied = day.impliedTime, implied.hour >= 12 {
-            time.hour += 12
-        }
-        return apply(time, to: day.startOfDay, calendar: calendar)
-    }
-
-    /// Uses `bySettingHour` so a time that does not exist on a DST spring-forward day moves to the
-    /// next valid instant instead of collapsing back to midnight.
+    /// The Set Date controls' policy (`ScheduleDefaults.at`), so a typed phrase and the controls
+    /// agree on DST days: a skipped spring-forward 02:30 shifts by the gap to 03:30, a repeated
+    /// autumn time takes its first occurrence.
     private static func apply(_ time: TimeInfo, to day: Date, calendar: Calendar) -> Date {
-        calendar.date(bySettingHour: time.hour, minute: time.minute, second: 0, of: day,
-                      matchingPolicy: .nextTime, repeatedTimePolicy: .first, direction: .forward) ?? day
+        ScheduleDefaults.at(hour: time.hour, minute: time.minute, on: day, calendar: calendar)
     }
 
     private static func timeOnly(_ time: TimeInfo, now: Date, calendar: Calendar) -> Date {

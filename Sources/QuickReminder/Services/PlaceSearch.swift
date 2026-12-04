@@ -10,20 +10,29 @@ struct PlaceSuggestion: Identifiable, Equatable, Sendable {
     let subtitle: String
 }
 
-/// The service's id → completion table. A new query does not empty it: the previous rows stay on
-/// screen (dimmed) and pickable until the new results arrive, which then replace the table.
+/// The service's id → completion table. A new query does not empty it: the rows on screen stay
+/// (dimmed) and pickable until the model takes newer rows; results the model drops (an older query,
+/// a pick resolving) leave them as they are.
 struct SuggestionTable<Handle> {
     private var handles: [Int: Handle] = [:]
+    /// The rows the model last took: the ones on screen.
+    private var shownIDs: Set<Int> = []
     private var nextID = 0
 
-    /// New rows for the current results; rows of earlier results can no longer be resolved.
+    /// Rows (fresh ids) for new results, resolvable next to the shown ones until `settle`.
     mutating func publish(_ entries: [(title: String, subtitle: String, handle: Handle)]) -> [PlaceSuggestion] {
-        handles.removeAll(keepingCapacity: true)
-        return entries.map { entry in
+        entries.map { entry in
             nextID += 1
             handles[nextID] = entry.handle
             return PlaceSuggestion(id: nextID, title: entry.title, subtitle: entry.subtitle)
         }
+    }
+
+    /// The model took `rows` (they replace the shown ones) or dropped them (the shown ones stay);
+    /// every other handle goes.
+    mutating func settle(_ rows: [PlaceSuggestion], accepted: Bool) {
+        if accepted { shownIDs = Set(rows.map(\.id)) }
+        handles = handles.filter { shownIDs.contains($0.key) }
     }
 
     func handle(for suggestion: PlaceSuggestion) -> Handle? { handles[suggestion.id] }
@@ -36,10 +45,11 @@ enum PlaceSearchUpdate: Equatable, Sendable {
 }
 
 /// The Apple Maps calls behind the Location field (`MapsPlaceSearch`; fakes in the tests).
-/// Completions arrive through `onUpdate`, tagged with the query they belong to.
+/// Completions arrive through `onUpdate`, tagged with the query they belong to; it returns true
+/// when the model took the rows (they are on screen now and must stay resolvable).
 @MainActor
 protocol PlaceSearchService: AnyObject {
-    var onUpdate: ((PlaceSearchUpdate) -> Void)? { get set }
+    var onUpdate: ((PlaceSearchUpdate) -> Bool)? { get set }
     /// Starts (or replaces) the completion search for `query`.
     func search(_ query: String)
     /// Stops the completion search; nothing more is reported for the old query.
@@ -94,7 +104,7 @@ final class PlaceSearchModel {
     @ObservationIgnored private let debounce: Duration
     @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
     @ObservationIgnored private let announce: @MainActor (String) -> Void
-    /// Bumped by every text change, pick and cancel: anything started before is stale.
+    /// Bumped by every text change, pick, reopen and cancel: anything started before is stale.
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private(set) var debounceTask: Task<Void, Never>?
     /// The title a failed pick left in the field: it is free text now, not a new query.
@@ -102,7 +112,7 @@ final class PlaceSearchModel {
     /// What was last announced for results (query, row count): refinements of the same query with
     /// the same count stay quiet.
     @ObservationIgnored private var lastResultsAnnouncement: (query: String, count: Int)?
-    /// The query whose failure was announced (once per query).
+    /// The query whose failure was announced (once per query until results answer it again).
     @ObservationIgnored private var failureAnnouncedFor: String?
     /// "Down arrow to choose" is said once per field session, then only the count.
     @ObservationIgnored private var toldHowToChoose = false
@@ -122,7 +132,7 @@ final class PlaceSearchModel {
     private func ensureService() -> PlaceSearchService {
         if let service { return service }
         let made = makeService()
-        made.onUpdate = { [weak self] update in self?.receive(update) }
+        made.onUpdate = { [weak self] update in self?.receive(update) ?? false }
         service = made
         return made
     }
@@ -130,30 +140,26 @@ final class PlaceSearchModel {
     // MARK: Typing
 
     /// The field as it is when the section / popover opens: a picked place shows as picked, any
-    /// other text waits for an edit (reopening never re-sends text to Apple Maps by itself).
+    /// other text waits for an edit (reopening never re-sends text to Apple Maps by itself). The
+    /// announcements start afresh.
     func show(_ text: String, pickedName: String?) {
-        generation += 1
-        debounceTask?.cancel()
-        debounceTask = nil
-        resolvingID = nil
-        setHighlight(nil, announce: false)
+        invalidatePending()
+        lastResultsAnnouncement = nil
+        failureAnnouncedFor = nil
         stopSearching(phase: pickedName != nil && pickedName == text ? .picked : .idle)
     }
 
     /// The field changed (also when a pick wrote the place's name: `pickedName` is the location's
-    /// picked place, if any).
+    /// picked place, if any). The highlight stays while its row is shown (dimmed); results drop it
+    /// once that row is gone.
     func textChanged(_ text: String, pickedName: String?) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        // A trailing space does not ask again (and keeps a pending query and the highlight).
+        // A trailing space does not ask again (and keeps a pending query).
         if pickedName != text, unresolvedText != text, trimmed.count >= Self.minQueryLength, trimmed == query,
-           phase == .results || phase == .empty || phase == .searching {
+           phase.keepsQuery {
             return
         }
-        generation += 1
-        debounceTask?.cancel()
-        debounceTask = nil
-        resolvingID = nil
-        setHighlight(nil, announce: false)
+        invalidatePending()
         if let pickedName, pickedName == text {
             stopSearching(phase: .picked)
             return
@@ -178,29 +184,40 @@ final class PlaceSearchModel {
         }
     }
 
+    /// Anything started before (a pending query, a pick resolving, a commit waiting for it) is stale.
+    private func invalidatePending() {
+        generation += 1
+        debounceTask?.cancel()
+        debounceTask = nil
+        resolvingID = nil
+        pendingCommit = nil
+    }
+
     private func stopSearching(phase newPhase: Phase) {
         service?.cancel()
         query = ""
         suggestions = []
+        setHighlight(nil, announce: false)
         phase = newPhase
     }
 
-    /// The section / popover went away: nothing pending survives it.
+    /// The section / popover went away: nothing pending survives it, and nothing that arrives
+    /// later (results, a failure) is applied or announced.
     func cancel() {
-        generation += 1
-        debounceTask?.cancel()
-        debounceTask = nil
+        invalidatePending()
         service?.cancel()
-        resolvingID = nil
+        query = ""
+        setHighlight(nil, announce: false)
         if phase == .searching || phase == .resolving { phase = suggestions.isEmpty ? .idle : .results }
     }
 
-    private func receive(_ update: PlaceSearchUpdate) {
-        // Only the query on screen counts, and not once a pick or a newer query took over.
-        guard phase == .searching || phase == .results || phase == .empty || phase == .failed else { return }
+    /// true = the rows were taken (they are on screen now).
+    private func receive(_ update: PlaceSearchUpdate) -> Bool {
+        // Only the query on screen counts, and not once a pick, a newer query or a close took over.
+        guard phase.acceptsResults, !query.isEmpty else { return false }
         switch update {
         case .results(let q, let items):
-            guard q == query else { return }
+            guard q == query else { return false }
             let rows = Array(items.prefix(Self.maxRows))
             // Refinements of the same query come with fresh ids: the highlight follows the row the
             // user saw (same label), so ↩ still picks it; it is dropped only when that row is gone.
@@ -209,31 +226,38 @@ final class PlaceSearchModel {
             phase = rows.isEmpty ? .empty : .results
             setHighlight(highlightedLabel.flatMap { label in rows.firstIndex { Self.rowLabel($0) == label } },
                          announce: false)
+            // A later failure is news again.
+            failureAnnouncedFor = nil
             // Spoken only when the query or the count changed, not for every refinement.
             if lastResultsAnnouncement?.query != q || lastResultsAnnouncement?.count != rows.count {
                 lastResultsAnnouncement = (q, rows.count)
                 announce(Self.resultsAnnouncement(count: rows.count, withHint: !toldHowToChoose))
                 if !rows.isEmpty { toldHowToChoose = true }
             }
+            return true
         case .failed(let q):
-            guard q == query else { return }
+            guard q == query else { return false }
             suggestions = []
             phase = .failed
             setHighlight(nil, announce: false)
+            // Results after the failure are news again.
+            lastResultsAnnouncement = nil
             if failureAnnouncedFor != q {
                 failureAnnouncedFor = q
                 announce(Self.failedAnnouncement)
             }
+            return false
         }
     }
 
     // MARK: Keyboard
 
     /// ↓ / ↑ in the field: ↓ from the field enters the list, ↑ from the first row returns to the
-    /// field; the ends do not wrap. false = not handled (no rows: the field keeps the key).
+    /// field; the ends do not wrap. Earlier rows still shown (dimmed) while a newer query runs count.
+    /// false = not handled (no rows: the field keeps the key).
     @discardableResult
     func moveHighlight(by delta: Int) -> Bool {
-        guard phase == .results, !suggestions.isEmpty else { return false }
+        guard phase.showsRows, !suggestions.isEmpty else { return false }
         let next: Int?
         switch highlighted {
         case nil: next = delta > 0 ? 0 : nil
@@ -279,13 +303,24 @@ final class PlaceSearchModel {
         highlighted.flatMap { suggestions.indices.contains($0) ? suggestions[$0] : nil }
     }
 
-    /// Resolves a row to a place. nil = stale (the user typed, picked again or closed meanwhile) or
-    /// not a current row; the caller writes nothing then.
-    func pick(_ suggestion: PlaceSuggestion) async -> PickOutcome? {
+    /// Done / ✓ wait for a pick in flight, so the typed query is not committed in its place: run
+    /// now, or right after the pick is written (`pick(_:apply:)`). A pick that goes stale (typed,
+    /// closed) drops the waiting commit.
+    @ObservationIgnored private var pendingCommit: (@MainActor () -> Void)?
+
+    func commitWhenSettled(_ commit: @escaping @MainActor () -> Void) {
+        if phase == .resolving { pendingCommit = commit } else { commit() }
+    }
+
+    /// Resolves a row to a place and hands the outcome to `apply` (which writes it into the field),
+    /// then runs a commit that waited for it. nil = stale (the user typed, picked again or closed
+    /// meanwhile) or not a current row; nothing is applied then.
+    @discardableResult
+    func pick(_ suggestion: PlaceSuggestion,
+              apply: @MainActor (PickOutcome) -> Void = { _ in }) async -> PickOutcome? {
         guard suggestions.contains(suggestion), phase != .resolving else { return nil }
-        generation += 1
+        invalidatePending()
         let token = generation
-        debounceTask?.cancel()
         phase = .resolving
         resolvingID = suggestion.id
         let outcome: PickOutcome
@@ -305,6 +340,10 @@ final class PlaceSearchModel {
             stopSearching(phase: .unresolved)
             announce("Could not load \(title) from Apple Maps. Kept as text.")
         }
+        apply(outcome)
+        let commit = pendingCommit
+        pendingCommit = nil
+        commit?()
         return outcome
     }
 
@@ -322,8 +361,7 @@ final class PlaceSearchModel {
     static let failedAnnouncement = "Apple Maps is unavailable. Done keeps the text as a note."
 
     static func highlightAnnouncement(_ s: PlaceSuggestion, position: Int, of count: Int) -> String {
-        let name = s.subtitle.isEmpty ? s.title : "\(s.title), \(s.subtitle)"
-        return "\(name), \(position) of \(count)"
+        "\(rowLabel(s)), \(position) of \(count)"
     }
 
     static func pickAnnouncement(_ place: PickedPlace) -> String {
@@ -345,8 +383,17 @@ final class PlaceSearchModel {
         case .searching: return hasRows ? nil : "Searching Apple Maps…"
         case .results, .resolving, .picked: return nil
         case .empty: return "No places found. Done keeps “\(query)” as a note."
-        case .failed: return "Apple Maps is unavailable. Done keeps the text as a note."
+        case .failed: return failedAnnouncement
         case .unresolved: return "Couldn’t load that place. Done keeps the text as a note."
         }
     }
+}
+
+extension PlaceSearchModel.Phase {
+    /// Phases in which Apple Maps' answers for the current query are taken.
+    var acceptsResults: Bool { self == .searching || self == .results || self == .empty || self == .failed }
+    /// Phases in which an unchanged (trimmed) query keeps its pending search and rows.
+    var keepsQuery: Bool { self == .searching || self == .results || self == .empty }
+    /// Phases in which the rows are on screen and ↑ / ↓ / ↩ work on them (dimmed while searching).
+    var showsRows: Bool { self == .searching || self == .results }
 }

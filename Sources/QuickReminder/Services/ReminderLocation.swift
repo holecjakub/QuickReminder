@@ -30,7 +30,8 @@ enum LocationProximity: String, CaseIterable, Sendable {
 /// from Apple Maps (if any) and Arriving / Leaving.
 ///
 /// The pick holds only while the text is the picked place's name: typing over it turns the
-/// location back into free text, which is saved as the `📍 …` note line.
+/// location back into free text, which is saved as the `📍 …` note line. Whitespace-only text is
+/// no location (`isEmpty`), everywhere "a location is set" is decided.
 struct ReminderLocation: Equatable, Sendable {
     var text: String {
         didSet { if let place, place.name != text { self.place = nil } }
@@ -57,7 +58,17 @@ struct ReminderLocation: Equatable, Sendable {
         place = nil
     }
 
-    var isEmpty: Bool { text.isEmpty }
+    /// The text as saved (the `📍 …` line trims it the same way).
+    var trimmedText: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var isEmpty: Bool { trimmedText.isEmpty }
+
+    /// The location as VoiceOver labels name it ("Office", "Café Slavia, when arriving"); nil = no
+    /// location. The bottom bar's button and the section's Done both use it.
+    var spokenName: String? {
+        if let place { return "\(place.name), \(proximity.phrase)" }
+        return isEmpty ? nil : trimmedText
+    }
 }
 
 /// What a location alarm is made of; `RemindersService` turns it into an `EKAlarm` with an
@@ -73,8 +84,9 @@ struct LocationAlarmSpec: Equatable, Sendable {
 }
 
 /// How the reminder's location is saved. A picked place becomes a real Reminders location (a
-/// structured location on a proximity alarm) and adds no note line; free text, which has no
-/// coordinates and so cannot trigger an alarm, stays the `📍 …` line in Notes.
+/// structured location on a proximity alarm) and also keeps the `📍 …` note line, the fallback for
+/// lists that drop location alarms (Exchange, CalDAV); free text, which has no coordinates and so
+/// cannot trigger an alarm, is only the `📍 …` line in Notes.
 enum LocationSavePlan: Equatable, Sendable {
     case none
     /// The trimmed text for the `📍 …` note line.
@@ -92,8 +104,7 @@ enum LocationSavePlan: Equatable, Sendable {
                                                  longitude: place.longitude, radius: radius,
                                                  proximity: location.proximity))
         }
-        let trimmed = location.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? .none : .noteLine(trimmed)
+        return location.isEmpty ? .none : .noteLine(location.trimmedText)
     }
 
     /// "Café Slavia, Smetanovo nábřeží 2, Praha". An address result's name is usually the start of
@@ -108,9 +119,13 @@ enum LocationSavePlan: Equatable, Sendable {
         return "\(name), \(address)"
     }
 
-    /// The note line's text, if this plan writes one.
+    /// The note line's text, if this plan writes one: the free text, or the picked place's title
+    /// next to its location alarm.
     var noteLineText: String? {
-        if case .noteLine(let text) = self { return text }
-        return nil
+        switch self {
+        case .none: nil
+        case .noteLine(let text): text
+        case .structured(let spec): spec.title
+        }
     }
 }

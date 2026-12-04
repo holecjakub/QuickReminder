@@ -38,7 +38,15 @@ final class RemindersService: ObservableObject {
         EKEventStore.authorizationStatus(for: .reminder) == .fullAccess
     }
 
+    /// True while the system's Reminders permission prompt is (about to be) on screen. That
+    /// prompt takes key from another process; the panel must not read it as a click or focus
+    /// moving away (`PanelController`), or the draft would be lost.
+    @Published private(set) var isPromptingForAccess = false
+
     func requestAccess() async {
+        let prompts = EKEventStore.authorizationStatus(for: .reminder) == .notDetermined
+        if prompts { isPromptingForAccess = true }
+        defer { if prompts { isPromptingForAccess = false } }
         NSLog("QuickReminder: reminders authorization status before request = %d", EKEventStore.authorizationStatus(for: .reminder).rawValue)
         do {
             let granted = try await store.requestFullAccessToReminders()
@@ -96,9 +104,7 @@ final class RemindersService: ObservableObject {
         reminder.calendar = calendar(for: calendarID)
         Self.fill(reminder, notes: notes, dueDate: dueDate, location: location)
 
-        if flagged {
-            reminder.priority = Int(EKReminderPriority.high.rawValue)
-        }
+        Self.applyFlag(to: reminder, flagged: flagged)
 
         try store.save(reminder, commit: true)
     }
@@ -107,15 +113,22 @@ final class RemindersService: ObservableObject {
     /// target). The due date gets its time alarm; a picked place gets a location alarm next to it
     /// (`LocationSavePlan.structured`: an `EKStructuredLocation` with coordinates and a radius,
     /// `.enter` for Arriving, `.leave` for Leaving), the way Reminders' own "When arriving / When
-    /// leaving" works, and no `📍` note line. Free text has no coordinates and stays a note line.
+    /// leaving" works, plus the `📍` note line as a fallback for lists that drop location alarms.
+    /// Free text has no coordinates and is only the note line.
+    ///
+    /// The due date's components are Gregorian (with `calendar` set) in `timeZone`, whatever the
+    /// system calendar is: EventKit reads them as Gregorian, so a Buddhist or Japanese system
+    /// calendar would otherwise shift the year.
     nonisolated static func fill(_ target: some ReminderAlarmTarget, notes: String, dueDate: Date?,
-                                 location: ReminderLocation?, timeZone: TimeZone = .current,
-                                 calendar: Calendar = .current) {
+                                 location: ReminderLocation?, timeZone: TimeZone = .current) {
         let plan = LocationSavePlan.plan(for: location)
         target.notes = buildNotes(notes: notes, location: plan.noteLineText)
 
         if let date = dueDate {
-            var comps = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: date)
+            var gregorian = Calendar(identifier: .gregorian)
+            gregorian.timeZone = timeZone
+            var comps = gregorian.dateComponents([.year, .month, .day, .hour, .minute], from: date)
+            comps.calendar = gregorian
             comps.timeZone = timeZone
             target.dueDateComponents = comps
             target.addAlarm(EKAlarm(absoluteDate: date))
@@ -123,6 +136,14 @@ final class RemindersService: ObservableObject {
 
         if case .structured(let spec) = plan {
             target.addAlarm(locationAlarm(spec))
+        }
+    }
+
+    /// The ⚑ flag is saved as High priority (Reminders shows priority, EventKit has no flag);
+    /// unflagged leaves the priority as it is (none on a new reminder).
+    nonisolated static func applyFlag(to target: some ReminderPriorityTarget, flagged: Bool) {
+        if flagged {
+            target.priority = Int(EKReminderPriority.high.rawValue)
         }
     }
 
@@ -147,8 +168,8 @@ final class RemindersService: ObservableObject {
         }
     }
 
-    /// Notes as saved: the notes, then a free-text location as `📍 …` (`LocationSavePlan.noteLine`;
-    /// a picked place is a real location instead). The location is trimmed here too, so the
+    /// Notes as saved: the notes, then the location as `📍 …` (`LocationSavePlan.noteLineText`: the
+    /// free text, or a picked place's title next to its location alarm). The location is trimmed here too, so the
     /// popover and the in-notch Location section store exactly the same text (whitespace-only means
     /// no location).
     nonisolated static func buildNotes(notes: String, location: String?) -> String? {
@@ -168,3 +189,10 @@ protocol ReminderAlarmTarget: AnyObject {
 }
 
 extension EKReminder: ReminderAlarmTarget {}
+
+/// The priority half of `EKReminder`, so the flag mapping can be tested without an event store.
+protocol ReminderPriorityTarget: AnyObject {
+    var priority: Int { get set }
+}
+
+extension EKReminder: ReminderPriorityTarget {}

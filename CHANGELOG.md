@@ -4,6 +4,49 @@ All notable changes to QuickReminder. Format: [Keep a Changelog](https://keepach
 
 ## Unreleased
 
+### Fixed
+
+- A date phrase in the title is resolved again when you save (or press Tab): “in 5 minutes” saved ten minutes later is no longer in the past, and “at 3pm” typed at 14:59 and saved at 15:01 moves to tomorrow.
+- ⌘↩ during the collapse could save twice (Reduce Motion) or save a dismissed draft; ⌘D could reopen a popover on a closing panel.
+- Typing went nowhere for ~1.4 s after saving; the frontmost app now gets the keyboard back immediately.
+- The panel now closes when another app or window takes focus (Cmd-Tab, Settings) or on a click in the app's own windows; Show / `quickreminder://show` / Raycast while open re-focus it.
+- Popovers no longer hang over the saved pill.
+- Reopening right after a display change mid-collapse used the old screen.
+- The hotkey recorder refuses system and editing shortcuts (⌘V, ⌘Q, ⌘Tab…); the menu bar tooltip shows the current shortcut.
+- Times with minutes or a leading zero (“v 6:00”, “06:30”) no longer jump to the afternoon; English “at 3:30” still means 15:30, like “at 3”.
+- “zítra 14.30” / “v pondělí 10.15” keep the time, and “zítra 10.12” is 10:12 tomorrow, not 10 Dec.
+- “tomorrow morning at 9” / “zítra večer v 8” keep the day.
+- Prices, fractions, “24/7”, “Good morning” and “look at 5 houses” no longer become dates.
+- “zubař 15.11” reads 15 Nov like the Set Date field.
+- Titles keep their closing brackets, quotes and question marks.
+- “tonight” late in the evening no longer gives a time in the past.
+- “půl třetí ráno” is 2:30.
+- “at 3pm in 2 days” keeps the time.
+- An out-of-range year no longer hides the date.
+- DST: typed and picked times agree (03:30).
+- The Set Date time field rejects dates.
+- Retyping the same place query no longer sticks at “Searching Apple Maps…”.
+- Dimmed place suggestions stay pickable when a late update is dropped.
+- ↩ on a highlighted suggestion no longer also commits the typed text (notch).
+- Done / ✓ while a place resolves wait for it instead of saving the typed text.
+- A whitespace-only location no longer shows as set.
+- ↓ works on dimmed suggestions while searching, and the highlight survives keystrokes.
+- VoiceOver announces an Apple Maps failure again after a recovery.
+- Due dates are saved correctly with a non-Gregorian system calendar.
+- The save error now clears when you edit the title or date, or after 6 s, so it no longer hides the date chip for good; a save that applied the title's date still shows its error.
+- The Reminders permission prompt (first launch, failed save) no longer closes the panel and loses the draft.
+- Reduce Motion is respected by the chip, flag and month animations.
+- Settings notices Reminders access granted later.
+- The pointing-hand cursor no longer sticks when a hovered button disappears.
+- A deleted default list no longer leaves the list picker blank.
+- The flag button tells VoiceOver whether it is on.
+- Marked (IME) text no longer survives a reset of the fields.
+
+### Changed
+
+- A place picked from Apple Maps also writes the 📍 line in Notes, as a fallback for Exchange / CalDAV lists that drop location alarms.
+- Dev: `ReminderComposer` holds the composer's suggestion and save logic (unit-tested); the flag → High priority mapping is `RemindersService.applyFlag`; `CompletionFeed` is the testable completer half of `MapsPlaceSearch`; `PlaceSearchField` is shared by both Location styles.
+
 ## 0.6.0
 
 - **Places from Apple Maps.** Typing in the Location field (in the notch and in the popover) now suggests places from Apple Maps, up to five, right under the field. Use ↑ / ↓ and ↩, or click one, to pick it. Typing without picking still works as before.
