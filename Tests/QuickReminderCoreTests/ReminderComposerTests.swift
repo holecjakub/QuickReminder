@@ -17,9 +17,10 @@ struct ReminderComposerTests {
 
     private func draft(_ title: String, suggestion: DateSuggestion? = nil, dueDate: Date? = nil,
                        notes: String = "", location: ReminderLocation = ReminderLocation(),
-                       flagged: Bool = false, selectedListId: String = "") -> ReminderComposer.Draft {
+                       flagged: Bool = false, urgent: Bool = false,
+                       selectedListId: String = "") -> ReminderComposer.Draft {
         ReminderComposer.Draft(title: title, notes: notes, dueDate: dueDate, suggestion: suggestion,
-                               location: location, flagged: flagged, selectedListId: selectedListId)
+                               location: location, flagged: flagged, urgent: urgent, selectedListId: selectedListId)
     }
 
     // MARK: Suggestion while typing
@@ -147,6 +148,39 @@ struct ReminderComposerTests {
         #expect(request.calendarID == nil)
         #expect(request.location == nil)
         #expect(!request.flagged)
+    }
+
+    // MARK: Urgent
+
+    /// Urgent rings at the due time: without any date it is due in an hour, at whole minutes.
+    @Test func urgentWithoutADateIsDueInAnHour() throws {
+        let plan = ReminderComposer.planSave(draft("Call Bob", urgent: true),
+                                             now: prague(2026, 10, 21, 10, 0).addingTimeInterval(42), calendar: calendar)
+        let request = try #require(plan.request)
+        #expect(request.urgent)
+        #expect(request.dueDate == prague(2026, 10, 21, 11, 0))
+        #expect(plan.dueDate == request.dueDate)
+        #expect(!plan.appliedSuggestion)
+    }
+
+    /// A set date and a date phrase in the title both win over the one-hour default.
+    @Test func urgentKeepsASetDateAndTheTitlesPhrase() throws {
+        let set = prague(2026, 10, 23, 18, 30)
+        let withDate = ReminderComposer.planSave(draft("Call Bob", dueDate: set, urgent: true), now: now, calendar: calendar)
+        #expect(withDate.request?.dueDate == set)
+
+        let title = "Call Bob tomorrow at 2pm"
+        let withPhrase = ReminderComposer.planSave(draft(title, suggestion: try suggestion(title), urgent: true),
+                                                   now: now, calendar: calendar)
+        #expect(withPhrase.request?.dueDate == prague(2026, 10, 22, 14, 0))
+        #expect(withPhrase.request?.title == "Call Bob")
+    }
+
+    /// Not urgent: no date is invented, and the request says so.
+    @Test func notUrgentInventsNoDate() throws {
+        let request = try #require(ReminderComposer.planSave(draft("Call Bob"), now: now, calendar: calendar).request)
+        #expect(!request.urgent)
+        #expect(request.dueDate == nil)
     }
 
     // MARK: Re-resolving against the moment of saving

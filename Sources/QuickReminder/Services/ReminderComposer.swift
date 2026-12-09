@@ -70,6 +70,8 @@ enum ReminderComposer {
         var suggestion: DateSuggestion?
         var location: ReminderLocation
         var flagged: Bool
+        /// Reminders' Urgent (rings like an alarm, `UrgentAlarm`).
+        var urgent: Bool = false
         /// The stored list id; empty = the default list.
         var selectedListId: String
     }
@@ -81,6 +83,7 @@ enum ReminderComposer {
         let calendarID: String?
         let dueDate: Date?
         let flagged: Bool
+        let urgent: Bool
         let location: ReminderLocation?
     }
 
@@ -95,9 +98,14 @@ enum ReminderComposer {
         let request: SaveRequest?
     }
 
+    /// How far ahead an Urgent reminder without a date rings: Urgent rings at the due time, so it
+    /// needs one.
+    static let urgentLeadTime: TimeInterval = 60 * 60
+
     /// Like iOS Reminders, an un-dismissed date phrase is applied automatically on save; the title is
     /// trimmed, an empty one saves nothing; an empty list id is the default list; a whitespace-only
-    /// location is no location.
+    /// location is no location. Urgent without any date (set or from the title) is due in
+    /// `urgentLeadTime`.
     static func planSave(_ draft: Draft, now: Date, calendar: Calendar = .current) -> SavePlan {
         var title = draft.title
         var dueDate = draft.dueDate
@@ -108,6 +116,9 @@ enum ReminderComposer {
             dueDate = result.dueDate
             applied = true
         }
+        if draft.urgent, dueDate == nil {
+            dueDate = wholeMinutes(now.addingTimeInterval(urgentLeadTime), calendar: calendar)
+        }
         let trimmed = title.trimmingCharacters(in: .whitespaces)
         let request = trimmed.isEmpty ? nil : SaveRequest(
             title: trimmed,
@@ -115,9 +126,15 @@ enum ReminderComposer {
             calendarID: draft.selectedListId.isEmpty ? nil : draft.selectedListId,
             dueDate: dueDate,
             flagged: draft.flagged,
+            urgent: draft.urgent,
             location: draft.location.isEmpty ? nil : draft.location
         )
         return SavePlan(title: title, dueDate: dueDate, appliedSuggestion: applied, request: request)
+    }
+
+    /// `date` with seconds dropped (a reminder's due date has minute precision).
+    private static func wholeMinutes(_ date: Date, calendar: Calendar) -> Date {
+        calendar.dateInterval(of: .minute, for: date)?.start ?? date
     }
 
     /// The parser's `now` at whole seconds (sub-second precision only makes equal titles differ).

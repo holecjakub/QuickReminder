@@ -16,7 +16,7 @@ Desk research, **not legal advice**. Two passes: a legal/IP analysis (US + EU/CZ
 | SF Symbols via `Image(systemName:)` | Low | Xcode and Apple SDKs Agreement §2.10 licenses system images "solely for the purpose of developing Applications for Apple-branded products" and forbids their use "into app icons, logos or … any other trademark use". In-app use is the licensed use; the app icon must not contain one. |
 | Open-sourcing SDK-built code | Low | Only restriction: FOSS terms must not be claimed to cover Apple's SDK, certificates or profiles. Rectangle, IINA, Ice, boring.notch etc. prove the practice. |
 | `reference/ios26-quickreminder.png` in the repo | **Medium → fix** | An Apple screenshot is Apple's copyrighted work and contains the registered Reminders icon. Quotation / fair use plausibly apply, but it is the only Apple artefact a takedown bot can match. |
-| Private API / reverse engineering | Low | None used. Every documented Apple DMCA action on GitHub targets leaked proprietary material, never clean-room UI clones. |
+| Private API / reverse engineering | Low | Since Dec 2026 one runtime call into the system's ReminderKit for the optional Urgent toggle (no public API sets Urgent); nothing of Apple's is bundled or redistributed. Every documented Apple DMCA action on GitHub targets leaked proprietary material, never clean-room UI clones. |
 
 ## What Apple actually enforces on GitHub
 

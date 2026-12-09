@@ -12,7 +12,7 @@ State-machine and pure-logic coverage: `NotchMachineTests`, `NotchStateTests`,
 `ScheduleDraftTests`, `AccentContrastTests`, `ReminderLocationTests`, `LocationDraftTests`,
 `LocationSavePlanTests`, `ReminderFillTests`, `BuildNotesTests`, `PlaceSearchModelTests`, `SuggestionTableTests`,
 `CompletionFeedTests`, `NaturalDateParserReviewTests`, `HotkeyReservedShortcutTests`,
-`ListSelectionTests`, `TextInputTests`, `ReminderComposerTests`, `ReminderFlagTests`, `SaveErrorNoticeTests` (see `Tests/QuickReminderCoreTests/`).
+`ListSelectionTests`, `TextInputTests`, `ReminderComposerTests`, `ReminderFlagTests`, `SaveErrorNoticeTests`, `UrgentAlarmTests` (see `Tests/QuickReminderCoreTests/`).
 The exhaustive `NotchMachine` walk covers section changes and focus loss (23 events,
 23 reachable shapes). `ReminderComposerTests` pin what a save writes (auto-applied
 suggestion, dismissed phrase, day-only rule, phrase re-resolved at the moment of

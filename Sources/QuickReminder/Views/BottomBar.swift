@@ -1,10 +1,12 @@
 import AppKit
 import SwiftUI
 
-/// Bottom row: outlined pill with date / location / flag on the left, round ✓ save button on the right.
+/// Bottom row: outlined pill with date / location / flag / urgent on the left, round ✓ save button on the right.
 struct BottomBar: View {
     @Binding var dueDate: Date?
     @Binding var flagged: Bool
+    /// Reminders' Urgent: rings like an alarm (`UrgentAlarm`).
+    @Binding var urgent: Bool
     @Binding var location: ReminderLocation
     let canSave: Bool
     let onSave: () -> Void
@@ -54,6 +56,7 @@ struct BottomBar: View {
             dateMenu
             locationButton
             flagButton
+            urgentButton
         }
         .padding(.horizontal, Theme.s(11))
         .frame(height: Theme.s(44))
@@ -129,8 +132,8 @@ struct BottomBar: View {
                 .action("None", systemImage: "calendar.badge.minus") { dueDate = nil },
                 .separator,
                 .action("Mark as Urgent", systemImage: "alarm") {
-                    flagged = true
-                    dueDate = AppClock.now.addingTimeInterval(60 * 60)
+                    urgent = true
+                    dueDate = AppClock.now.addingTimeInterval(ReminderComposer.urgentLeadTime)
                     consumeLiveSuggestion()
                 },
             ] + presets + [
@@ -203,6 +206,23 @@ struct BottomBar: View {
         .buttonStyle(HoverHighlightButtonStyle())
         .accessibilityLabel("Toggle flag")
         .accessibilityValue(flagged ? "Flagged" : "Not flagged")
+        .accessibilityAddTraits(.isToggle)
+    }
+
+    /// Urgent rings at the due time; without a date the save makes it due in an hour
+    /// (`ReminderComposer.planSave`).
+    private var urgentButton: some View {
+        Button {
+            withAnimation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.7)) { urgent.toggle() }
+        } label: {
+            icon(urgent ? "alarm.fill" : "alarm", active: urgent, activeColor: Theme.urgentRed)
+                .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+        }
+        .buttonStyle(HoverHighlightButtonStyle())
+        .help(urgent ? "Urgent: rings like an alarm at the due time" : "Mark as Urgent (rings like an alarm; no date = in 1 hour)")
+        .accessibilityLabel("Toggle urgent")
+        .accessibilityValue(urgent ? "Urgent" : "Not urgent")
+        .accessibilityHint("Urgent reminders ring like an alarm. Without a date it is due in an hour.")
         .accessibilityAddTraits(.isToggle)
     }
 

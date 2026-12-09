@@ -4,6 +4,10 @@ All notable changes to QuickReminder. Format: [Keep a Changelog](https://keepach
 
 ## Unreleased
 
+### Added
+
+- Urgent: the alarm button next to the flag marks a reminder as Urgent, so it rings like an alarm at its due time, on your iPhone too. Without a date it is due in an hour. “Mark as Urgent” in the date menu now sets real Urgent instead of flag + 1 hour. Uses Apple's private ReminderKit (no public API exists); if a macOS update breaks it, the reminder is still saved and the panel tells you Urgent didn't turn on.
+
 ### Fixed
 
 - A date phrase in the title is resolved again when you save (or press Tab): “in 5 minutes” saved ten minutes later is no longer in the past, and “at 3pm” typed at 14:59 and saved at 15:01 moves to tomorrow.
