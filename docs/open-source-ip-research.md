@@ -4,7 +4,7 @@ Desk research, **not legal advice**. Two passes: a legal/IP analysis (US + EU/CZ
 
 ## Bottom line
 
-**Yes, with low risk**, provided two things are fixed before publishing: remove the iOS reference screenshot from the repository, and never put an SF Symbol or Apple's Reminders icon artwork into the app icon or logo. Everything else (from-scratch Swift code on public frameworks, the word "Reminders" as a label, the name "QuickReminder", MIT licence) sits comfortably inside what thousands of open-source Mac apps already do.
+**Yes, with low risk**, provided two things are fixed before publishing: remove the iOS reference screenshot from the repository, and never put an SF Symbol or Apple's Reminders icon artwork into the app icon or logo. Everything else (from-scratch Swift code on public frameworks plus one optional runtime ReminderKit call for Urgent, the word "Reminders" as a label, the name "QuickReminder", MIT licence) sits comfortably inside what thousands of open-source Mac apps already do.
 
 | Area | Risk | Why |
 |------|------|-----|
@@ -47,7 +47,7 @@ Community norm: MIT or GPL-3.0; explicit "not affiliated with Apple" disclaimers
 2. **App icon**: draw an original icon. No SF Symbol, no Apple Reminders artwork (registered trademark) in the icon or any logo.
 3. **Licence**: MIT (or Apache-2.0 for the explicit patent grant). Avoid GPL only to sidestep any argument about FOSS terms reaching Apple-issued certificates or profiles.
 4. **README disclaimer** near the top:
-   > Not affiliated with, endorsed by or sponsored by Apple Inc. Apple, macOS, iOS, Xcode, SF Symbols and Reminders are trademarks of Apple Inc., registered in the U.S. and other countries. QuickReminder is an independent, from-scratch implementation that uses only public Apple frameworks, contains no Apple source code or assets and uses no private APIs. It reads and writes the user's reminders through the public EventKit framework.
+   > Not affiliated with, endorsed by or sponsored by Apple Inc. Apple, macOS, iOS, Xcode, SF Symbols and Reminders are trademarks of Apple Inc., registered in the U.S. and other countries. QuickReminder is an independent, from-scratch implementation; it contains no Apple source code or assets. It reads and writes the user's reminders through the public EventKit framework. The one exception is the optional Urgent toggle: no public API sets Urgent, so that single step calls the system's private ReminderKit framework at runtime (nothing of it is bundled or linked). (Updated Dec 2026 from the original “no private APIs” wording.)
 5. **Wording**: "inspired by the iOS quick-reminder overlay", "works with Apple Reminders". Never phrase it as an Apple product or "the iOS Quick Reminder for Mac". Keep "Reminders" visually subordinate to the project name.
 6. **Slight de-tuning of 1:1 fidelity** (own accent, spacing or corner radius) if a registered-design claim ever worries you; optional for a hobby repo.
 7. **Rename** (NotchNote, JotDown, NotchCapture…) only if the app is ever sold or submitted to the App Store.

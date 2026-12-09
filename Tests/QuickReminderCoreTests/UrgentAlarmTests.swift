@@ -58,8 +58,13 @@ struct UrgentAlarmTests {
         #expect(fake.calls.count == 1)
     }
 
-    /// The real bridge refuses an id that is not a UUID before touching ReminderKit.
+    /// The real bridge refuses an id that is not a UUID before touching ReminderKit, as a final
+    /// failure (never retried as `.notFound`).
     @Test func bridgeRejectsANonUUID() {
-        #expect(ReminderKitBridge.enableUrgent(reminderID: "not-a-uuid") == .notFound("not a UUID: not-a-uuid"))
+        let failure = ReminderKitBridge.enableUrgent(reminderID: "not-a-uuid")
+        guard case .unavailable = failure else {
+            Issue.record("expected .unavailable, got \(String(describing: failure))")
+            return
+        }
     }
 }

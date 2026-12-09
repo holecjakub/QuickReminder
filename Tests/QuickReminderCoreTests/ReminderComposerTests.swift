@@ -152,15 +152,37 @@ struct ReminderComposerTests {
 
     // MARK: Urgent
 
-    /// Urgent rings at the due time: without any date it is due in an hour, at whole minutes.
+    /// Urgent rings at the due time: without any date it gets the "In 1 Hour" preset's date.
     @Test func urgentWithoutADateIsDueInAnHour() throws {
-        let plan = ReminderComposer.planSave(draft("Call Bob", urgent: true),
-                                             now: prague(2026, 10, 21, 10, 0).addingTimeInterval(42), calendar: calendar)
+        let saveTime = prague(2026, 10, 21, 10, 0).addingTimeInterval(42)
+        let plan = ReminderComposer.planSave(draft("Call Bob", urgent: true), now: saveTime, calendar: calendar)
         let request = try #require(plan.request)
         #expect(request.urgent)
-        #expect(request.dueDate == prague(2026, 10, 21, 11, 0))
+        #expect(request.dueDate == saveTime.addingTimeInterval(60 * 60))
+        #expect(request.dueDate == DatePreset.date(for: .inOneHour, now: saveTime, calendar: calendar))
         #expect(plan.dueDate == request.dueDate)
         #expect(!plan.appliedSuggestion)
+    }
+
+    /// The toggle (at save) and the menu's "Mark as Urgent" share one default.
+    @Test func urgentDueDateIsTheInOneHourPreset() {
+        #expect(ReminderComposer.urgentDueDate(now: now, calendar: calendar)
+                == DatePreset.date(for: .inOneHour, now: now, calendar: calendar))
+    }
+
+    /// After ReminderKit answers: collapse only the panel that saved; a failure is never shown on a
+    /// newer draft, it waits for the next open.
+    @Test func urgentOutcome() {
+        let failed = UrgentAlarm.Failure.unavailable("REMStore")
+        #expect(ReminderComposer.urgentOutcome(failure: nil, sameSession: true) == .collapse)
+        #expect(ReminderComposer.urgentOutcome(failure: nil, sameSession: false) == .nothing)
+        #expect(ReminderComposer.urgentOutcome(failure: failed, sameSession: true) == .clearDraftAndShowFailure)
+        #expect(ReminderComposer.urgentOutcome(failure: failed, sameSession: false) == .showFailureOnNextOpen)
+    }
+
+    /// The text SPEC promises.
+    @Test func urgentFailedMessage() {
+        #expect(ReminderComposer.urgentFailedMessage == "Saved, but Urgent didn't turn on. Set it in Reminders.")
     }
 
     /// A set date and a date phrase in the title both win over the one-hour default.

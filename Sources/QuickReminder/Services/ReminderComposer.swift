@@ -98,14 +98,17 @@ enum ReminderComposer {
         let request: SaveRequest?
     }
 
-    /// How far ahead an Urgent reminder without a date rings: Urgent rings at the due time, so it
-    /// needs one.
-    static let urgentLeadTime: TimeInterval = 60 * 60
+    /// The due date Urgent gets when nothing else gives one (Urgent rings at the due time, so it
+    /// needs one): the "In 1 Hour" preset, shared by the alarm toggle (at save) and the menu's
+    /// "Mark as Urgent".
+    static func urgentDueDate(now: Date, calendar: Calendar = .current) -> Date {
+        DatePreset.date(for: .inOneHour, now: now, calendar: calendar)
+    }
 
     /// Like iOS Reminders, an un-dismissed date phrase is applied automatically on save; the title is
     /// trimmed, an empty one saves nothing; an empty list id is the default list; a whitespace-only
     /// location is no location. Urgent without any date (set or from the title) is due in
-    /// `urgentLeadTime`.
+    /// `urgentDueDate`.
     static func planSave(_ draft: Draft, now: Date, calendar: Calendar = .current) -> SavePlan {
         var title = draft.title
         var dueDate = draft.dueDate
@@ -117,7 +120,7 @@ enum ReminderComposer {
             applied = true
         }
         if draft.urgent, dueDate == nil {
-            dueDate = wholeMinutes(now.addingTimeInterval(urgentLeadTime), calendar: calendar)
+            dueDate = urgentDueDate(now: now, calendar: calendar)
         }
         let trimmed = title.trimmingCharacters(in: .whitespaces)
         let request = trimmed.isEmpty ? nil : SaveRequest(
@@ -132,10 +135,34 @@ enum ReminderComposer {
         return SavePlan(title: title, dueDate: dueDate, appliedSuggestion: applied, request: request)
     }
 
-    /// `date` with seconds dropped (a reminder's due date has minute precision).
-    private static func wholeMinutes(_ date: Date, calendar: Calendar) -> Date {
-        calendar.dateInterval(of: .minute, for: date)?.start ?? date
+    // MARK: After saving an Urgent reminder
+
+    /// What the panel does once ReminderKit has answered for a reminder EventKit already saved.
+    enum UrgentOutcome: Equatable {
+        /// Urgent is on: collapse as after any save.
+        case collapse
+        /// Urgent failed and this panel session is still open: clear the draft (it is saved, ✓
+        /// must not save it twice) and say Urgent didn't turn on.
+        case clearDraftAndShowFailure
+        /// Urgent failed after the panel closed or reopened: say so on the next open, never on a
+        /// newer draft.
+        case showFailureOnNextOpen
+        /// Urgent is on, but the panel closed or reopened meanwhile: nothing to collapse.
+        case nothing
     }
+
+    /// `sameSession`: the panel that started the save is still the one on screen (not closed,
+    /// not closed and reopened).
+    static func urgentOutcome(failure: UrgentAlarm.Failure?, sameSession: Bool) -> UrgentOutcome {
+        switch (failure, sameSession) {
+        case (nil, true): .collapse
+        case (nil, false): .nothing
+        case (_?, true): .clearDraftAndShowFailure
+        case (_?, false): .showFailureOnNextOpen
+        }
+    }
+
+    static let urgentFailedMessage = "Saved, but Urgent didn't turn on. Set it in Reminders."
 
     /// The parser's `now` at whole seconds (sub-second precision only makes equal titles differ).
     private static func wholeSeconds(_ date: Date) -> Date {
@@ -150,6 +177,8 @@ struct SaveErrorNotice: Equatable {
     let message: String
     let title: String
     let dueDate: Date?
+    /// Stays until the user edits (no 6 s timeout): it asks for a follow-up in Reminders.
+    var sticky: Bool = false
 
     func survives(title: String, dueDate: Date?) -> Bool {
         title == self.title && dueDate == self.dueDate

@@ -132,8 +132,11 @@ struct BottomBar: View {
                 .action("None", systemImage: "calendar.badge.minus") { dueDate = nil },
                 .separator,
                 .action("Mark as Urgent", systemImage: "alarm") {
+                    // Urgent plus the "In 1 Hour" preset's date (the toggle's default too).
+                    let date = ReminderComposer.urgentDueDate(now: AppClock.now)
                     urgent = true
-                    dueDate = AppClock.now.addingTimeInterval(ReminderComposer.urgentLeadTime)
+                    dueDate = date
+                    presetPick = PresetPick(preset: .inOneHour, date: date)
                     consumeLiveSuggestion()
                 },
             ] + presets + [
@@ -219,10 +222,9 @@ struct BottomBar: View {
                 .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
         }
         .buttonStyle(HoverHighlightButtonStyle())
-        .help(urgent ? "Urgent: rings like an alarm at the due time" : "Mark as Urgent (rings like an alarm; no date = in 1 hour)")
         .accessibilityLabel("Toggle urgent")
         .accessibilityValue(urgent ? "Urgent" : "Not urgent")
-        .accessibilityHint("Urgent reminders ring like an alarm. Without a date it is due in an hour.")
+        .accessibilityHint("Rings like an alarm; no date means in 1 hour")
         .accessibilityAddTraits(.isToggle)
     }
 

@@ -24,6 +24,10 @@ struct QuickReminderView: View {
     /// The reminder is saved and ReminderKit is turning Urgent on (`UrgentAlarm`); the panel
     /// collapses once that is done, and no second save may start meanwhile.
     @State private var urgentInFlight: Bool = false
+    /// Bumped on every show: a late Urgent result only acts on the panel that started its save.
+    @State private var panelSession: Int = 0
+    /// Urgent failed after that panel closed: said on the next open.
+    @State private var pendingUrgentFailure: Bool = false
     @State private var location = ReminderLocation()
     @State private var showListPicker: Bool = false
     @State private var showLocationField: Bool = false
@@ -132,6 +136,12 @@ struct QuickReminderView: View {
             // ran shows up on the next open at the latest.
             SuggestionDateFormatter.invalidateCache()
             resetState()
+            panelSession += 1
+            urgentInFlight = false
+            if pendingUrgentFailure {
+                pendingUrgentFailure = false
+                showUrgentFailure()
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .panelDidHide)) { _ in
             showListPicker = false
@@ -177,7 +187,7 @@ struct QuickReminderView: View {
         }
         // Long enough to read, then the chip slot is free again.
         .task(id: saveError) {
-            guard saveError != nil else { return }
+            guard let notice = saveError, !notice.sticky else { return }
             try? await Task.sleep(for: .seconds(6))
             guard !Task.isCancelled else { return }
             saveError = nil
@@ -206,6 +216,9 @@ struct QuickReminderView: View {
                 } else if let suggestion {
                     suggestionChip(suggestion)
                         .transition(chipTransition)
+                } else if urgent {
+                    urgentDefaultChip
+                        .transition(chipTransition)
                 }
             }
             .frame(height: Theme.s(26))
@@ -216,7 +229,7 @@ struct QuickReminderView: View {
                 flagged: $flagged,
                 urgent: $urgent,
                 location: $location,
-                canSave: canSave,
+                canSave: canSave && !urgentInFlight,
                 onSave: { saveReminder() },
                 showLocationField: $showLocationField,
                 showSchedulePopover: $showSchedulePopover,
@@ -439,6 +452,7 @@ struct QuickReminderView: View {
                                             title: plan.appliedSuggestion ? plan.title : title,
                                             dueDate: plan.appliedSuggestion ? plan.dueDate : dueDate)
             }
+            AccessibilityNotification.Announcement(error.localizedDescription).post()
             NSSound.beep()
             if !remindersService.hasAccess {
                 Task {
@@ -450,31 +464,61 @@ struct QuickReminderView: View {
     }
 
     /// The reminder is saved; Urgent goes on through ReminderKit off the main actor (a synchronous
-    /// XPC round trip), then the panel collapses as after any save. If ReminderKit fails (a macOS
-    /// update can break the private API), the reminder stays saved without Urgent: the draft is
-    /// cleared, so ✓ cannot save it twice, and the panel stays open to say so.
+    /// XPC round trip), then the panel collapses as after any save (`ReminderComposer.urgentOutcome`).
+    /// If ReminderKit fails (a macOS update can break the private API), the reminder stays saved
+    /// without Urgent and the user is told: now, with the draft cleared so ✓ cannot save it twice,
+    /// or on the next open when the panel closed meanwhile.
     private func turnOnUrgent(reminderID: String) {
         urgentInFlight = true
+        let session = panelSession
         Task {
             let failure = await Task.detached(priority: .userInitiated) {
                 UrgentAlarm.enable(reminderID: reminderID)
             }.value
-            urgentInFlight = false
             if let failure {
                 NSLog("QuickReminder: Urgent failed for %@: %@", reminderID, String(describing: failure))
-                guard PanelController.shared.isAcceptingInput else { return }
-                resetState()
-                withAnimation(.easeOut(duration: 0.2)) {
-                    saveError = SaveErrorNotice(message: Self.urgentFailedMessage, title: title, dueDate: dueDate)
-                }
-                NSSound.beep()
-            } else if PanelController.shared.isAcceptingInput {
+            }
+            let sameSession = session == panelSession && PanelController.shared.isAcceptingInput
+            if session == panelSession { urgentInFlight = false }
+            switch ReminderComposer.urgentOutcome(failure: failure, sameSession: sameSession) {
+            case .collapse:
                 PanelController.shared.collapseAfterSave()
+            case .clearDraftAndShowFailure:
+                resetState()
+                showUrgentFailure()
+            case .showFailureOnNextOpen:
+                pendingUrgentFailure = true
+                NSSound.beep()
+            case .nothing:
+                break
             }
         }
     }
 
-    static let urgentFailedMessage = "Saved, but Urgent didn't turn on. Set it in Reminders."
+    /// The Urgent failure notice: stays until the user types, spoken by VoiceOver.
+    private func showUrgentFailure() {
+        withAnimation(.easeOut(duration: 0.2)) {
+            saveError = SaveErrorNotice(message: ReminderComposer.urgentFailedMessage,
+                                        title: title, dueDate: dueDate, sticky: true)
+        }
+        AccessibilityNotification.Announcement(ReminderComposer.urgentFailedMessage).post()
+        NSSound.beep()
+    }
+
+    /// Urgent with no date yet (none set, no phrase in the title): the save makes it due in an
+    /// hour, so say so before saving.
+    private var urgentDefaultChip: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "alarm")
+                .font(.system(size: Theme.s(12), weight: .medium))
+            Text("Urgent · in 1 hour")
+                .font(.system(size: Theme.s(13), weight: .medium))
+        }
+        .foregroundStyle(Theme.urgentRed.opacity(0.85))
+        .padding(.leading, Theme.s(21) + 10)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Urgent, due in 1 hour when saved")
+    }
 
     private func clearSaveErrorIfEdited() {
         if let saveError, !saveError.survives(title: title, dueDate: dueDate) { self.saveError = nil }

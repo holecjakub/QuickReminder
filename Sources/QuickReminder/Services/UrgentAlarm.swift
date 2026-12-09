@@ -59,7 +59,8 @@ enum ReminderKitBridge {
     }
 
     private nonisolated static func enableUrgentUnpooled(reminderID: String) -> UrgentAlarm.Failure? {
-        guard let uuid = UUID(uuidString: reminderID) else { return .notFound("not a UUID: \(reminderID)") }
+        // Not a UUID can never be found: a broken id mapping, final (not retried as `.notFound`).
+        guard let uuid = UUID(uuidString: reminderID) else { return .unavailable("reminder id is not a UUID") }
         guard dlopen(frameworkPath, RTLD_NOW) != nil else { return .unavailable("ReminderKit") }
 
         let objectIDWithUUID = NSSelectorFromString("objectIDWithUUID:")
@@ -93,17 +94,23 @@ enum ReminderKitBridge {
               let initialized = (allocated.takeUnretainedValue() as AnyObject).perform(initWithStore, with: store) else {
             return .unavailable("REMSaveRequest init")
         }
-        let request = initialized.takeRetainedValue()
+        guard let request = initialized.takeRetainedValue() as? NSObject else { return .unavailable("REMSaveRequest init") }
 
+        // KVC on a missing key raises an Objective-C exception Swift cannot catch: check the getter
+        // and the setter before touching either.
+        let contextKey = "urgentAlarmContext"
         guard let change = request.perform(updateReminder, with: reminder)?.takeUnretainedValue() as? NSObject,
-              let context = change.value(forKey: "urgentAlarmContext") as? NSObject,
+              change.responds(to: NSSelectorFromString(contextKey)),
+              let context = change.value(forKey: contextKey) as? NSObject,
               context.responds(to: NSSelectorFromString("setIsUrgentStateEnabledForCurrentUser:")) else {
-            return .unavailable("urgentAlarmContext")
+            return .unavailable(contextKey)
         }
         context.setValue(true, forKey: "isUrgentStateEnabledForCurrentUser")
 
-        let saveIMP = unsafeBitCast((request as! NSObject).method(for: saveSync), to: SaveIMP.self)
-        guard saveIMP(request, saveSync, &error) else {
+        let saveIMP = unsafeBitCast(request.method(for: saveSync), to: SaveIMP.self)
+        // The store stays alive until the save is done, whether or not the request retains it.
+        let saved = withExtendedLifetime(store) { saveIMP(request, saveSync, &error) }
+        guard saved else {
             return .saveFailed(error.map { "\($0.domain) \($0.code): \($0.localizedDescription)" } ?? "unknown")
         }
         return nil
