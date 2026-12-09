@@ -25,5 +25,6 @@ SOFTWARE.
 QuickReminder is not affiliated with, endorsed by or sponsored by Apple Inc.
 Apple, macOS, iOS, Xcode, SF Symbols and Reminders are trademarks of Apple Inc.,
 registered in the U.S. and other countries. This is an independent, from-scratch
-implementation that uses only public Apple frameworks; it contains no Apple source
-code or assets and uses no private APIs.
+implementation; it contains no Apple source code or assets. It uses public Apple
+frameworks, with one exception: the optional Urgent toggle calls the system's
+private ReminderKit framework at runtime (nothing of it is bundled or linked).

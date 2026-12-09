@@ -12,7 +12,7 @@ State-machine and pure-logic coverage: `NotchMachineTests`, `NotchStateTests`,
 `ScheduleDraftTests`, `AccentContrastTests`, `ReminderLocationTests`, `LocationDraftTests`,
 `LocationSavePlanTests`, `ReminderFillTests`, `BuildNotesTests`, `PlaceSearchModelTests`, `SuggestionTableTests`,
 `CompletionFeedTests`, `NaturalDateParserReviewTests`, `HotkeyReservedShortcutTests`,
-`ListSelectionTests`, `TextInputTests`, `ReminderComposerTests`, `ReminderFlagTests`, `SaveErrorNoticeTests` (see `Tests/QuickReminderCoreTests/`).
+`ListSelectionTests`, `TextInputTests`, `ReminderComposerTests`, `ReminderFlagTests`, `SaveErrorNoticeTests`, `UrgentAlarmTests` (see `Tests/QuickReminderCoreTests/`).
 The exhaustive `NotchMachine` walk covers section changes and focus loss (23 events,
 23 reachable shapes). `ReminderComposerTests` pin what a save writes (auto-applied
 suggestion, dismissed phrase, day-only rule, phrase re-resolved at the moment of
@@ -161,6 +161,15 @@ For ad-hoc visual checks while developing (not a test suite): captures a
 region of the built-in display to `build/shots/<name>.png`. See the
 `Scripts/e2e/pixels.py` module if you want to script an assertion against
 one of these directly.
+
+## Manual: Urgent (after every macOS update)
+
+Urgent goes through the private ReminderKit, which no automated test touches. Type a title,
+turn on the alarm icon (no date: the “Urgent · in 1 hour” hint shows), save, then check that
+`~/.local/bin/remkit-urgent <reminder id> get` (or Reminders.app) shows it as Urgent, and,
+with a due time a few minutes ahead, that the iPhone rings like an alarm. Last checked:
+macOS 27.2.1, 9 Dec 2026. A failure shows “Saved, but Urgent didn't turn on.” and logs
+`QuickReminder: Urgent failed for …` (Console.app).
 
 ## E2E: what to know before running it
 

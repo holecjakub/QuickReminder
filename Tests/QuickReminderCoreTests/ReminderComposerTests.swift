@@ -17,9 +17,10 @@ struct ReminderComposerTests {
 
     private func draft(_ title: String, suggestion: DateSuggestion? = nil, dueDate: Date? = nil,
                        notes: String = "", location: ReminderLocation = ReminderLocation(),
-                       flagged: Bool = false, selectedListId: String = "") -> ReminderComposer.Draft {
+                       flagged: Bool = false, urgent: Bool = false,
+                       selectedListId: String = "") -> ReminderComposer.Draft {
         ReminderComposer.Draft(title: title, notes: notes, dueDate: dueDate, suggestion: suggestion,
-                               location: location, flagged: flagged, selectedListId: selectedListId)
+                               location: location, flagged: flagged, urgent: urgent, selectedListId: selectedListId)
     }
 
     // MARK: Suggestion while typing
@@ -147,6 +148,61 @@ struct ReminderComposerTests {
         #expect(request.calendarID == nil)
         #expect(request.location == nil)
         #expect(!request.flagged)
+    }
+
+    // MARK: Urgent
+
+    /// Urgent rings at the due time: without any date it gets the "In 1 Hour" preset's date.
+    @Test func urgentWithoutADateIsDueInAnHour() throws {
+        let saveTime = prague(2026, 10, 21, 10, 0).addingTimeInterval(42)
+        let plan = ReminderComposer.planSave(draft("Call Bob", urgent: true), now: saveTime, calendar: calendar)
+        let request = try #require(plan.request)
+        #expect(request.urgent)
+        #expect(request.dueDate == saveTime.addingTimeInterval(60 * 60))
+        #expect(request.dueDate == DatePreset.date(for: .inOneHour, now: saveTime, calendar: calendar))
+        #expect(plan.dueDate == request.dueDate)
+        #expect(!plan.appliedSuggestion)
+    }
+
+    /// The toggle (at save) and the menu's "Mark as Urgent" share one default.
+    @Test func urgentDueDateIsTheInOneHourPreset() {
+        #expect(ReminderComposer.urgentDueDate(now: now, calendar: calendar)
+                == DatePreset.date(for: .inOneHour, now: now, calendar: calendar))
+    }
+
+    /// After ReminderKit answers: collapse only the panel that saved; a failure is never shown on a
+    /// newer draft, it waits for the next open.
+    @Test func urgentOutcome() {
+        let failed = UrgentAlarm.Failure.unavailable("REMStore")
+        #expect(ReminderComposer.urgentOutcome(failure: nil, sameSession: true) == .collapse)
+        #expect(ReminderComposer.urgentOutcome(failure: nil, sameSession: false) == .nothing)
+        #expect(ReminderComposer.urgentOutcome(failure: failed, sameSession: true) == .clearDraftAndShowFailure)
+        #expect(ReminderComposer.urgentOutcome(failure: failed, sameSession: false) == .showFailureOnNextOpen)
+    }
+
+    /// The text SPEC promises.
+    @Test func urgentFailedMessage() {
+        #expect(ReminderComposer.urgentFailedMessage == "Saved, but Urgent didn't turn on. Set it in Reminders.")
+    }
+
+    /// A set date and a date phrase in the title both win over the one-hour default.
+    @Test func urgentKeepsASetDateAndTheTitlesPhrase() throws {
+        let set = prague(2026, 10, 23, 18, 30)
+        let withDate = ReminderComposer.planSave(draft("Call Bob", dueDate: set, urgent: true), now: now, calendar: calendar)
+        #expect(withDate.request?.dueDate == set)
+
+        let title = "Call Bob tomorrow at 2pm"
+        let withPhrase = ReminderComposer.planSave(draft(title, suggestion: try suggestion(title), urgent: true),
+                                                   now: now, calendar: calendar)
+        #expect(withPhrase.request?.dueDate == prague(2026, 10, 22, 14, 0))
+        #expect(withPhrase.request?.title == "Call Bob")
+    }
+
+    /// Not urgent: no date is invented, and the request says so.
+    @Test func notUrgentInventsNoDate() throws {
+        let request = try #require(ReminderComposer.planSave(draft("Call Bob"), now: now, calendar: calendar).request)
+        #expect(!request.urgent)
+        #expect(request.dueDate == nil)
     }
 
     // MARK: Re-resolving against the moment of saving
