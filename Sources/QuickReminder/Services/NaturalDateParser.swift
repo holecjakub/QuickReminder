@@ -473,12 +473,12 @@ enum NaturalDateParser {
 
     private static let weekdayNumbers: [String: Int] = [
         "sunday": 1, "sun": 1, "nedele": 1, "nedeli": 1,
-        "monday": 2, "mon": 2, "pondeli": 2, "pondelek": 2,
-        "tuesday": 3, "tues": 3, "tue": 3, "utery": 3, "uterek": 3,
-        "wednesday": 4, "weds": 4, "wed": 4, "streda": 4, "stredu": 4,
-        "thursday": 5, "thurs": 5, "thur": 5, "thu": 5, "ctvrtek": 5,
-        "friday": 6, "fri": 6, "patek": 6,
-        "saturday": 7, "sat": 7, "sobota": 7, "sobotu": 7
+        "monday": 2, "mon": 2, "pondeli": 2, "pondelek": 2, "pondelka": 2,
+        "tuesday": 3, "tues": 3, "tue": 3, "utery": 3, "uterek": 3, "uterka": 3,
+        "wednesday": 4, "weds": 4, "wed": 4, "streda": 4, "stredu": 4, "stredy": 4,
+        "thursday": 5, "thurs": 5, "thur": 5, "thu": 5, "ctvrtek": 5, "ctvrtka": 5,
+        "friday": 6, "fri": 6, "patek": 6, "patku": 6,
+        "saturday": 7, "sat": 7, "sobota": 7, "sobotu": 7, "soboty": 7
     ]
 
     private static let monthNumbers: [String: Int] = [
@@ -546,6 +546,11 @@ enum NaturalDateParser {
         + "|(?:on|next|this|upcoming|v|ve|pristi|tento|tuto)\\s+(" + weekdayAbbrevAlternation + ")"
         + ")"
         + boundaryAfter
+    )
+
+    /// "od pondělí do pátku": 1 = the end.
+    private static let weekdayRangeRegex = makeRegex(
+        boundaryBefore + "od\\s+(?:" + weekdayFullAlternation + ")\\s+do\\s+(" + weekdayFullAlternation + ")" + boundaryAfter
     )
 
     /// A written-out year is only accepted in this century; `resolveDate` narrows it further
@@ -646,7 +651,11 @@ enum NaturalDateParser {
             }
         }
 
+        // "od pondělí do pátku" starts on Monday; this week's Friday would lie before it. The end
+        // stays in the title.
+        let weekdayRangeEnds = matches(weekdayRangeRegex, text).map { $0.range(at: 1) }
         for match in matches(weekdayRegex, text) {
+            guard !weekdayRangeEnds.contains(where: { NSIntersectionRange($0, match.range).length > 0 }) else { continue }
             guard let name = group(match, 1, in: text) ?? group(match, 2, in: text),
                   let weekday = weekdayNumbers[name] else { continue }
             let start = nextWeekday(weekday, after: now, calendar: calendar)
@@ -776,8 +785,10 @@ enum NaturalDateParser {
 
     /// Words that continue a title after a time ("at 5 with Anna", "v 7 u kina").
     private static let joiningWords: Set<String> = [
-        "with", "in", "on", "for", "at", "about", "near", "before", "after", "from",
-        "s", "se", "u", "na", "v", "ve", "k", "ke", "pred", "po", "kvuli"
+        "with", "in", "on", "for", "at", "about", "near", "before", "after", "from", "to", "and", "or",
+        "by", "that", "then", "because", "via", "if", "until", "till",
+        "s", "se", "u", "na", "v", "ve", "k", "ke", "pred", "po", "kvuli", "z", "ze", "do", "od", "a", "i",
+        "nebo", "pro", "za", "o", "ohledne", "pres", "pod", "nad", "bez"
     ]
 
     /// Whether a bare hour after `prefix` is a time by itself. "look at 5 houses" and "byt v 3
@@ -933,9 +944,9 @@ enum NaturalDateParser {
             }
             // "do 12.50 Kč", "do 2.50 %"
             if group(match, 4, in: text) != nil, isAmount(match.range, in: text) { continue }
-            // "Refund 12.50": dotted minutes need a preposition, am/pm, a day-part suffix or a
+            // "Refund 12.50": dotted minutes need a preposition, am/pm, a unit ("19.30 hod."), a day-part suffix or a
             // day right before them ("zítra 14.30", see `clustered`).
-            let needsPrecedingDay = group(match, 4, in: text) != nil && prefix == nil && meridiem == nil && suffix == nil
+            let needsPrecedingDay = group(match, 4, in: text) != nil && prefix == nil && meridiem == nil && suffix == nil && !hasUnit
             let minute = minuteText.flatMap(Int.init) ?? 0
             guard minute < 60, hour <= 23 else { continue }
 

@@ -203,4 +203,34 @@ struct NaturalDateParserTitleTests {
         PragueCase("poslat email 6:30", "2026-11-26 06:30", stripped: "poslat email"),
     ])
     func englishSignal(_ c: PragueCase) { verifyTitle(c) }
+
+    /// A connecting word after a bare hour carries the title on.
+    @Test(arguments: [
+        PragueCase("Remind me at 4 to call Bob", "2026-11-25 16:00", stripped: "Remind me to call Bob"),
+        PragueCase("Wake me at 7 to go running", "2026-11-26 07:00", stripped: "Wake me to go running"),
+        PragueCase("Meet at 5 and bring cake", "2026-11-25 17:00", stripped: "Meet and bring cake"),
+        PragueCase("vyzvednout děti ve 4 ze školy", "2026-11-25 16:00", stripped: "vyzvednout děti ze školy"),
+        PragueCase("vlak v 18 z Prahy", "2026-11-25 18:00", stripped: "vlak z Prahy"),
+        PragueCase("oběd ve 12 pro tým", "2026-11-25 12:00", stripped: "oběd pro tým"),
+        PragueCase("schůzka ve 3 o projektu", "2026-11-25 15:00", stripped: "schůzka o projektu"),
+    ])
+    func connectingWordsAfterABareHour(_ c: PragueCase) { verifyTitle(c) }
+
+    @Test(arguments: [
+        PragueCase("koncert 19.30 hod.", "2026-11-25 19:30", stripped: "koncert"),
+        PragueCase("začátek 18.00 hod. v aule", "2026-11-25 18:00", stripped: "začátek v aule"),
+        PragueCase("porada 9.00 hod", "2026-11-26 09:00", stripped: "porada"),
+    ])
+    func dottedTimesWithAUnit(_ c: PragueCase) { verifyTitle(c) }
+
+    /// Weekdays after "do" / "od" are in the genitive.
+    @Test(arguments: [
+        PragueCase("odevzdat do pátku do 12", "2026-11-27 12:00", stripped: "odevzdat"),
+        PragueCase("odevzdat do středy do 5", "2026-12-02 17:00", stripped: "odevzdat"),
+        PragueCase("odevzdat do čtvrtka do 18:00", "2026-11-26 18:00", stripped: "odevzdat"),
+        PragueCase("práce od pondělí do pátku", "2026-11-30 00:00", stripped: "práce do pátku"),
+        PragueCase("otevřeno od středy do neděle", "2026-12-02 00:00", stripped: "otevřeno do neděle"),
+        PragueCase("hotovo do soboty", "2026-11-28 00:00", stripped: "hotovo"),
+    ])
+    func genitiveWeekdays(_ c: PragueCase) { verifyTitle(c) }
 }
