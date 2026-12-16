@@ -18,6 +18,8 @@ enum Theme {
     static let pillFill = Color.white.opacity(0.03)
     static let pillStroke = Color(red: 0x3D / 255, green: 0x3D / 255, blue: 0x3F / 255)
     static let flagOrange = Color(red: 1.0, green: 0.62, blue: 0.04)
+    /// Urgent's alarm icon (Reminders' system red).
+    static let urgentRed = Color(red: 1.0, green: 0.27, blue: 0.23)
 
     static let horizontalPadding: CGFloat = 20
 

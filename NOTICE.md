@@ -8,7 +8,7 @@ QuickReminder is not affiliated with, endorsed by or sponsored by Apple Inc.
 
 Apple, macOS, iOS, Xcode, SF Symbols, Reminders and Dynamic Island are trademarks of Apple Inc., registered in the U.S. and other countries. They are used here only to describe what the app runs on and what it works with. "Reminders" refers to the Apple Reminders app that QuickReminder reads and writes through the public EventKit framework.
 
-QuickReminder is an independent, from-scratch implementation. It uses only public Apple frameworks (AppKit, SwiftUI, EventKit, Carbon hotkeys), contains no Apple source code, artwork or other assets, and uses no private APIs. The app icon is original work. The layout of the quick-reminder panel is inspired by the iOS quick-reminder overlay; its metrics were measured and are documented in words in `SPEC.md`.
+QuickReminder is an independent, from-scratch implementation. It uses public Apple frameworks (AppKit, SwiftUI, EventKit, Carbon hotkeys) and contains no Apple source code, artwork or other assets. One exception: the optional Urgent toggle turns on Reminders' Urgent state through the system's private ReminderKit framework, looked up at runtime (no public API offers it; nothing of ReminderKit is bundled, linked or redistributed). The app icon is original work. The layout of the quick-reminder panel is inspired by the iOS quick-reminder overlay; its metrics were measured and are documented in words in `SPEC.md`.
 
 ## Third-party acknowledgements
 

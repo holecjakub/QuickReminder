@@ -90,6 +90,9 @@ final class RemindersService: ObservableObject {
         return calendars.first { $0.calendarIdentifier == id } ?? store.defaultCalendarForNewReminders()
     }
 
+    /// Saves through EventKit and returns the new reminder's `calendarItemIdentifier` (what
+    /// `UrgentAlarm` needs to find it in ReminderKit).
+    @discardableResult
     func save(
         title: String,
         notes: String,
@@ -97,7 +100,7 @@ final class RemindersService: ObservableObject {
         dueDate: Date?,
         flagged: Bool,
         location: ReminderLocation?
-    ) throws {
+    ) throws -> String {
         guard hasAccess else { throw SaveError.noAccess }
         let reminder = EKReminder(eventStore: store)
         reminder.title = title
@@ -107,6 +110,7 @@ final class RemindersService: ObservableObject {
         Self.applyFlag(to: reminder, flagged: flagged)
 
         try store.save(reminder, commit: true)
+        return reminder.calendarItemIdentifier
     }
 
     /// Notes, due date and alarms, the part of a save that needs no store (unit-tested with a fake
