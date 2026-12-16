@@ -428,7 +428,21 @@ final class PanelController {
     private let ownedWindows = NSHashTable<NSWindow>.weakObjects()
 
     func registerOwnedWindow(_ window: NSWindow) {
-        if window !== self.window { ownedWindows.add(window) }
+        guard window !== self.window else { return }
+        ownedWindows.add(window)
+        // A turn later: the content lands in the window before AppKit attaches it to the panel,
+        // and attaching copies the panel's level over whatever was set here.
+        DispatchQueue.main.async { [weak self, weak window] in
+            guard let panel = self?.window, let window else { return }
+            Self.raise(window, above: panel)
+        }
+    }
+
+    /// The popovers overlap the panel. On the panel's own level their order is up to the system
+    /// (the list picker showed up behind the panel); a higher level settles it.
+    static func raise(_ popover: NSWindow, above panel: NSWindow) {
+        guard popover.level.rawValue <= panel.level.rawValue else { return }
+        popover.level = NSWindow.Level(rawValue: panel.level.rawValue + 1)
     }
 
     /// True only while the panel is open and taking input. Turns false the moment a save, Esc,
