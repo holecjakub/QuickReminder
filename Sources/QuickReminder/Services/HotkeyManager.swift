@@ -10,7 +10,7 @@ final class HotkeyManager {
     static let shared = HotkeyManager()
 
     /// A single global keyboard shortcut, persisted in `UserDefaults`.
-    struct Shortcut: Codable, Equatable {
+    struct Shortcut: Codable, Hashable {
         var keyCode: UInt32
         /// Carbon modifier flags: `cmdKey`, `shiftKey`, `optionKey`, `controlKey` (bitwise OR'd).
         var modifiers: UInt32
@@ -23,6 +23,38 @@ final class HotkeyManager {
         var isValid: Bool {
             modifiers & UInt32(cmdKey | controlKey | optionKey) != 0
         }
+
+        /// A combo the system or every text field already owns (⌘V, ⌘Q, ⌘Tab, ⌘Space, ⇧⌘4, ⌘←…).
+        /// Carbon happily registers most of them, and a global hotkey on one would silently break
+        /// paste, quit, the app switcher or text navigation in every app, so the recorder refuses them.
+        var isReserved: Bool { Self.reserved.contains(self) }
+
+        private static let reserved: Set<Shortcut> = {
+            let cmd = UInt32(cmdKey), shift = UInt32(shiftKey), opt = UInt32(optionKey), ctrl = UInt32(controlKey)
+            var set = Set<Shortcut>()
+            // ⌘ + key: edit (A C V X Z), file / window / app (N O P S T W Q H M F , `), Tab, Space.
+            for key: UInt32 in [0, 8, 9, 7, 6, 45, 31, 35, 1, 17, 13, 12, 4, 46, 3, 43, 50, 48, 49] {
+                set.insert(Shortcut(keyCode: key, modifiers: cmd))
+            }
+            // ⇧⌘: redo, previous window / app, screenshots (3 4 5), log out, help (/).
+            for key: UInt32 in [6, 50, 48, 20, 21, 23, 12, 44] {
+                set.insert(Shortcut(keyCode: key, modifiers: cmd | shift))
+            }
+            set.insert(Shortcut(keyCode: 53, modifiers: cmd | opt))     // ⌥⌘Esc force quit
+            set.insert(Shortcut(keyCode: 2, modifiers: cmd | opt))      // ⌥⌘D Dock
+            set.insert(Shortcut(keyCode: 12, modifiers: cmd | ctrl))    // ⌃⌘Q lock screen
+            set.insert(Shortcut(keyCode: 3, modifiers: cmd | ctrl))     // ⌃⌘F full screen
+            set.insert(Shortcut(keyCode: 49, modifiers: cmd | ctrl))    // ⌃⌘Space emoji
+            set.insert(Shortcut(keyCode: 49, modifiers: ctrl))          // ⌃Space input source
+            set.insert(Shortcut(keyCode: 49, modifiers: ctrl | opt))    // ⌃⌥Space next input source
+            // Text navigation / deletion: ⌘ or ⌥ (± ⇧) with the arrows and Delete.
+            for key: UInt32 in [123, 124, 125, 126, 51, 117] {
+                for mods in [cmd, opt, cmd | shift, opt | shift] {
+                    set.insert(Shortcut(keyCode: key, modifiers: mods))
+                }
+            }
+            return set
+        }()
 
         var displayString: String {
             var result = ""
@@ -51,6 +83,26 @@ final class HotkeyManager {
         }
     }
 
+    /// Why the combination the user last recorded was not taken (the previous one is kept).
+    enum Rejection: Equatable {
+        /// Another app already owns it (registration failed).
+        case inUse(Shortcut)
+        /// A system or editing shortcut (`Shortcut.isReserved`); never registered.
+        case reserved(Shortcut)
+    }
+
+    /// The recorder's warning line, or nil when there is nothing to warn about.
+    nonisolated static func warningText(current: Shortcut, rejection: Rejection?, registrationFailed: Bool) -> String? {
+        switch rejection {
+        case .reserved(let rejected):
+            return "\(rejected.displayString) is a system or editing shortcut; \(current.displayString) kept."
+        case .inUse(let rejected):
+            return "\(rejected.displayString) is in use by another app; \(current.displayString) kept."
+        case nil:
+            return registrationFailed ? "\(current.displayString) is in use by another app." : nil
+        }
+    }
+
     private static let defaultsKey = "hotkey"
 
     var onPressed: (() -> Void)?
@@ -66,20 +118,31 @@ final class HotkeyManager {
             return .default
         }
         set {
+            defer { NotificationCenter.default.post(name: .hotkeyShortcutDidChange, object: nil) }
+            if newValue.isReserved {
+                // Never registered: a global hotkey on ⌘V / ⌘Q / ⌘Tab… would break it everywhere.
+                rejection = .reserved(newValue)
+                return
+            }
             let previous = shortcut
             persist(newValue)
             register()
             if registrationFailed, newValue != previous {
                 // The new combo is owned by another app: keep the old, working one and
                 // remember what was rejected so the recorder can say so.
-                rejectedShortcut = newValue
+                rejection = .inUse(newValue)
                 persist(previous)
                 register()
                 registrationFailed = true
             } else {
-                rejectedShortcut = nil
+                rejection = nil
             }
         }
+    }
+
+    /// The recorder's warning for the current state (see `warningText`).
+    var warningText: String? {
+        Self.warningText(current: shortcut, rejection: rejection, registrationFailed: registrationFailed)
     }
 
     private var hotKeyRef: EventHotKeyRef?
@@ -159,8 +222,8 @@ final class HotkeyManager {
 
     /// True when the current shortcut could not be registered system-wide.
     private(set) var registrationFailed = false
-    /// The combination the user last tried that another app already owns.
-    private(set) var rejectedShortcut: Shortcut?
+    /// The combination the user last tried and why it was not taken.
+    private(set) var rejection: Rejection?
 
     private func persist(_ value: Shortcut) {
         if let data = try? JSONEncoder().encode(value) {
@@ -180,6 +243,12 @@ final class HotkeyManager {
     }
 }
 
+extension Notification.Name {
+    /// The user recorded a new global shortcut (taken or refused); `HotkeyManager.shared.shortcut`
+    /// is the one in force. The status item's tooltip follows it.
+    static let hotkeyShortcutDidChange = Notification.Name("HotkeyShortcutDidChange")
+}
+
 /// A small SwiftUI control that shows the current global shortcut and lets
 /// the user record a new one by pressing a key combination.
 struct HotkeyRecorderView: View {
@@ -187,7 +256,7 @@ struct HotkeyRecorderView: View {
     @State private var isRecording = false
     @State private var localMonitor: Any?
     @State private var clickMonitor: Any?
-    @State private var registrationFailed = HotkeyManager.shared.registrationFailed
+    @State private var warning = HotkeyManager.shared.warningText
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -195,9 +264,8 @@ struct HotkeyRecorderView: View {
                 Text(isRecording ? "Press a key combination…" : shortcut.displayString)
                     .frame(minWidth: 120)
             }
-            if registrationFailed {
-                Text(HotkeyManager.shared.rejectedShortcut.map { "\($0.displayString) is in use by another app; \(shortcut.displayString) kept." }
-                     ?? "\(shortcut.displayString) is in use by another app.")
+            if let warning {
+                Text(warning)
                     .font(.caption)
                     .foregroundStyle(.red)
             }
@@ -227,9 +295,10 @@ struct HotkeyRecorderView: View {
                 keyCode: UInt32(event.keyCode),
                 modifiers: modifiers
             )
+            // A reserved (system / editing) or taken combo is refused; the warning says which.
             HotkeyManager.shared.shortcut = newShortcut
             shortcut = HotkeyManager.shared.shortcut   // the one actually registered
-            registrationFailed = HotkeyManager.shared.registrationFailed
+            warning = HotkeyManager.shared.warningText
             return nil
         }
         // Clicking anywhere else cancels recording so the monitor never eats a stray key.

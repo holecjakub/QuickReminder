@@ -19,6 +19,7 @@ struct HoverButtonStyle: ButtonStyle {
                 hovering = isHovering
                 HoverMotion.updateCursor(hovering: isHovering)
             }
+            .onDisappear { HoverMotion.releaseCursor(wasHovering: &hovering) }
     }
 
     private func scale(pressed: Bool) -> CGFloat {
@@ -49,6 +50,7 @@ struct HoverHighlightButtonStyle: ButtonStyle {
                 hovering = isHovering
                 HoverMotion.updateCursor(hovering: isHovering)
             }
+            .onDisappear { HoverMotion.releaseCursor(wasHovering: &hovering) }
     }
 
     private func highlightOpacity(pressed: Bool) -> Double {
@@ -65,6 +67,13 @@ enum HoverMotion {
     static let pressedHighlight: Double = 0.18
     static let highlightAnimation: Animation = .easeOut(duration: 0.12)
     static let pressAnimation: Animation = .spring(duration: 0.14, bounce: 0)
+
+    /// A hovered control that leaves the hierarchy never gets its hover-exit: put the arrow back.
+    @MainActor static func releaseCursor(wasHovering hovering: inout Bool) {
+        guard hovering else { return }
+        hovering = false
+        NSCursor.arrow.set()
+    }
 
     @MainActor static func updateCursor(hovering: Bool) {
         (hovering ? NSCursor.pointingHand : NSCursor.arrow).set()

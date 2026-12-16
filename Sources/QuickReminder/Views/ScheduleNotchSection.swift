@@ -129,7 +129,7 @@ struct ScheduleNotchSection: View {
             if focus != .time { syncTimeText() }
             // Keyboard movement into another month follows it.
             let first = MonthGrid.startOfMonth(newDraft)
-            if first != calendarMonth { withAnimation(.easeOut(duration: 0.15)) { calendarMonth = first } }
+            if first != calendarMonth { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) { calendarMonth = first } }
         }
         .onChange(of: focus) { old, new in
             if old == .time && new != .time { applyTypedTime(beepOnInvalid: false) }
@@ -137,7 +137,7 @@ struct ScheduleNotchSection: View {
         .onAppear {
             syncTimeText()
             appeared = true
-            handoff.register(handoffToken) { commitForSwitch() }
+            handoff.register(handoffToken) { proceed in if commitForSwitch() { proceed() } }
             DispatchQueue.main.async { focus = .text }
         }
         .onDisappear {

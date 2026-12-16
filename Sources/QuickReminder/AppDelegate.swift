@@ -16,7 +16,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         setupHotkey()
         // Create the controller now so its global click monitor (click-on-notch) is live from launch.
         _ = PanelController.shared
-        Task { await RemindersService.shared.requestAccess() }
+        Task {
+            await RemindersService.shared.requestAccess()
+            // The permission prompt took key from the panel opened below; hand it back.
+            PanelController.shared.restoreKeyFocusAfterPrompt()
+        }
         // Launched by hand (Raycast, Spotlight, Finder, Dock) → open the panel straight away, as a
         // relaunch of the running app does. Login-item and URL-scheme launches stay silent: they
         // carry no plain "open application" event, or one flagged as a login-item launch.
@@ -58,7 +62,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             button.title = "QR"
         }
-        button.toolTip = "QuickReminder — \(HotkeyManager.shared.shortcut.displayString)"
+        updateToolTip()
+        // The tooltip names the shortcut in force; follow it when it is re-recorded in Settings.
+        NotificationCenter.default.addObserver(forName: .hotkeyShortcutDidChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updateToolTip() }
+        }
 
         let menu = NSMenu()
         menu.addItem(withTitle: "Show Quick Reminder", action: #selector(showPanel), keyEquivalent: "")
@@ -72,6 +80,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item.target = self
         }
         statusItem?.menu = menu
+    }
+
+    private func updateToolTip() {
+        statusItem?.button?.toolTip = "QuickReminder — \(HotkeyManager.shared.shortcut.displayString)"
     }
 
     private func setupHotkey() {

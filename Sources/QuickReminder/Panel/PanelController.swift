@@ -38,8 +38,13 @@ final class PanelController {
         // On a notched display the window lives permanently over the notch (like boring.notch):
         // its closed silhouette is indistinguishable from the bezel and gives us hover + click
         // without any system-wide mouse polling.
-        if let screen = targetScreen(), shouldStayParked(on: screen) {
-            dispatch(.screenChanged(hasNotch: true), on: screen)
+        // Parked a turn later, not from init: parking creates the window and renders SwiftUI
+        // synchronously, and anything in that pass touching `PanelController.shared` (the
+        // window's event overrides, the views' callbacks) would re-enter this initializer.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.machine.phase == .closed(parked: false),
+                  let screen = self.targetScreen(), self.shouldStayParked(on: screen) else { return }
+            self.dispatch(.screenChanged(hasNotch: true), on: screen)
         }
         NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification,
@@ -160,6 +165,7 @@ final class PanelController {
             guard let screen else { return }
             let window = ensureWindow(on: screen)
             window.sharingType = .readOnly   // the open panel may appear in screenshots / sharing
+            window.allowsKey = true   // refused again by .resignKey once the panel stops being open
             window.makeKeyAndOrderFront(nil)
             // Key first, then let the transparent canvas pass the mouse through: a window that
             // already ignores the mouse when it is made key could miss the keyboard (keystrokes
@@ -182,6 +188,17 @@ final class PanelController {
         case .resignFirstResponder:
             window?.makeFirstResponder(nil)
 
+        case .resignKey:
+            guard let window else { return }
+            window.allowsKey = false
+            // Same trick as parking: orderOut + orderFront in one turn hands key status back to the
+            // previous key window (the frontmost app keeps typing) without a visible flicker, while
+            // the saved pill / collapse keeps animating on screen.
+            if window.isKeyWindow {
+                window.orderOut(nil)
+                window.orderFrontRegardless()
+            }
+
         // Monitors & notifications
         case .installLocalMonitor:
             installLocalEventMonitor()
@@ -199,8 +216,10 @@ final class PanelController {
 
         // NotchState mutations
         case .animateOpen:
-            // Next run-loop turn: expand.
-            DispatchQueue.main.async { [state] in
+            // Next run-loop turn: expand — unless a hide / save in the same turn already moved the
+            // machine on (the panel would otherwise spring open while collapsing).
+            DispatchQueue.main.async { [weak self, state] in
+                guard self?.machine.phase == .open else { return }
                 withAnimation(NotchLayout.effectiveOpen) {
                     state.isSaving = false   // reopen from the saved pill: spring from its current width
                     state.isHovering = false // and from the hover swell, if any
@@ -289,7 +308,9 @@ final class PanelController {
             // so re-assert keyboard focus on the title field once the content is in.
             for delay in [0.12, 0.30] {
                 DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-                    self?.focusTitleFieldIfNeeded()
+                    // A popover opened right after the show (⌘D, the list picker) owns the typing.
+                    guard let self, !self.popoverIsOpen else { return }
+                    self.focusTitleFieldIfNeeded()
                 }
             }
 
@@ -322,6 +343,12 @@ final class PanelController {
         guard machine.isVisible, !state.isSaving, let window else { return }
         makeKeyKeepingPassThrough(window)
         focusTitleFieldIfNeeded()
+    }
+
+    /// The Reminders permission prompt closed: the still-open panel takes the keyboard back.
+    func restoreKeyFocusAfterPrompt() {
+        guard isAcceptingInput else { return }
+        restoreKeyFocus()
     }
 
     /// Makes the first editable text field in the hosting view the first responder
@@ -366,8 +393,48 @@ final class PanelController {
         window.contentView = hosting
         self.hostingView = hosting
         self.window = window
+        NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.panelResignedKey() }
+        }
         return window
     }
+
+    /// The open panel lost key status (Cmd-Tab, Settings or another window taking it): collapse,
+    /// like a click outside, instead of floating keyless with a dead Esc. Decided a turn later,
+    /// once the new key window is known: one of the panel's own popovers taking key keeps it open.
+    /// Our own resign (save, hide) arrives with the machine no longer open and is ignored there.
+    private func panelResignedKey() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.machine.phase == .open, let window = self.window, !window.isKeyWindow else { return }
+            if let key = NSApp.keyWindow, self.isPanelOrOwnedByPanel(key) { return }
+            // The Reminders permission prompt (another process) takes key; the panel waits for it.
+            if RemindersService.shared.isPromptingForAccess { return }
+            self.dispatch(.focusLost, on: nil)
+        }
+    }
+
+    /// The panel itself or a window it presented: a popover's window registered by its content
+    /// (`PanelOwnedWindowMarker`), or any child window of either.
+    private func isPanelOrOwnedByPanel(_ candidate: NSWindow) -> Bool {
+        var current: NSWindow? = candidate
+        while let w = current {
+            if w === window || ownedWindows.contains(w) { return true }
+            current = w.parent
+        }
+        return false
+    }
+
+    /// Windows the panel's popovers live in, registered by `PanelOwnedWindowMarker` (weak).
+    private let ownedWindows = NSHashTable<NSWindow>.weakObjects()
+
+    func registerOwnedWindow(_ window: NSWindow) {
+        if window !== self.window { ownedWindows.add(window) }
+    }
+
+    /// True only while the panel is open and taking input. Turns false the moment a save, Esc,
+    /// click outside or focus loss starts the saved hold / collapse; the view gates its save and
+    /// ⌘D actions on it (key equivalents must not act on a panel that is going away).
+    var isAcceptingInput: Bool { machine.phase == .open }
 
     /// Prefer the built-in display with a notch; otherwise the screen under the mouse.
     /// nil while displays are being reconfigured (the screen list can be transiently empty).
@@ -495,6 +562,8 @@ final class PanelController {
             let handle: @MainActor () -> Void = {
                 guard let self else { return }
                 if self.machine.isVisible {
+                    // A click in the Reminders permission prompt answers it; the draft stays.
+                    if RemindersService.shared.isPromptingForAccess { return }
                     self.hide()
                 } else if type == .leftMouseDown, self.isOnNotch(NSEvent.mouseLocation) {
                     self.show()
@@ -514,7 +583,14 @@ final class PanelController {
     private func installLocalEventMonitor() {
         guard localEventMonitor == nil else { return }
         localEventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown]) { [weak self] event in
-            guard let self, self.machine.isVisible, event.window === self.window else { return event }
+            guard let self, self.machine.isVisible else { return event }
+            guard event.window === self.window else {
+                // A click in another of the app's own windows (Settings, the status item) is a
+                // click outside too: the global monitor never sees it. The panel's own popovers
+                // (child windows) are part of the panel and keep it open.
+                if event.type != .keyDown, !self.isOwnedPopoverClick(event) { self.hide() }
+                return event
+            }
             if event.type == .keyDown {
                 if event.keyCode == 53 { // Esc
                     // A popover of this non-activating panel never becomes the key window: its keys
@@ -527,7 +603,7 @@ final class PanelController {
                     self.hide()
                     return nil
                 }
-                // During the saved hold the panel is still key but has no field: swallow quietly.
+                // The saved hold has given key status back; should a key still arrive, swallow it quietly.
                 if self.state.isSaving { return nil }
                 return event
             }
@@ -548,6 +624,13 @@ final class PanelController {
             }
             return event
         }
+    }
+
+    /// A mouse-down in a window the panel presented (a popover's window, see
+    /// `isPanelOrOwnedByPanel`). A window-less event is never ours to judge.
+    private func isOwnedPopoverClick(_ event: NSEvent) -> Bool {
+        guard let other = event.window else { return true }
+        return isPanelOrOwnedByPanel(other)
     }
 
     private func removeLocalEventMonitor() {

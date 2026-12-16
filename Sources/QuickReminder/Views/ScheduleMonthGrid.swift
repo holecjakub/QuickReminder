@@ -14,6 +14,7 @@ struct ScheduleMonthGrid: View {
     /// The grid has the keyboard.
     let keyboardFocused: Bool
     let onPick: (Date) -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private typealias M = NotchLayout.ScheduleMetrics
     private static let formatter = SuggestionDateFormatter()
@@ -129,7 +130,7 @@ struct ScheduleMonthGrid: View {
 
     private func page(_ months: Int) {
         guard months > 0 || MonthGrid.canGoBack(from: month, now: AppClock.now) else { return }
-        withAnimation(.easeOut(duration: 0.15)) { month = MonthGrid.shiftMonth(month, by: months) }
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) { month = MonthGrid.shiftMonth(month, by: months) }
     }
 }
 
@@ -148,9 +149,13 @@ private struct DayCellStyle: ButtonStyle {
             )
             .animation(HoverMotion.highlightAnimation, value: hovering)
             .onHover { isHovering in
-                guard isEnabled, isHovering != hovering else { return }
+                guard isHovering != hovering else { return }
                 hovering = isHovering
-                HoverMotion.updateCursor(hovering: isHovering)
+                HoverMotion.updateCursor(hovering: isHovering && isEnabled)
             }
+            .onChange(of: isEnabled) { _, enabled in
+                if hovering { HoverMotion.updateCursor(hovering: enabled) }
+            }
+            .onDisappear { HoverMotion.releaseCursor(wasHovering: &hovering) }
     }
 }

@@ -82,7 +82,9 @@ struct DatePresetsTests {
         ("next month", DatePreset.nextMonth),
     ])
     func parity(phrase: String, preset: DatePreset) throws {
-        for now in [prague(2026, 10, 19, 10, 0), prague(2026, 10, 23, 17, 0), prague(2026, 10, 25, 11, 0)] {
+        // Monday, Friday evening, Saturday and Sunday (This Weekend → Next Weekend on the weekend).
+        for now in [prague(2026, 10, 19, 10, 0), prague(2026, 10, 23, 17, 0),
+                    prague(2026, 10, 24, 11, 0), prague(2026, 10, 25, 11, 0)] {
             let parsed = try #require(NaturalDateParser.parse(phrase, now: now, calendar: pragueCalendar))
             #expect(!parsed.hasTime)
             let typed = ScheduleDefaults.resolveDayOnly(parsed.date, now: now, calendar: pragueCalendar)

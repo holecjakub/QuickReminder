@@ -7,31 +7,32 @@ import MapKit
 /// there.
 @MainActor
 final class MapsPlaceSearch: NSObject, PlaceSearchService, MKLocalSearchCompleterDelegate {
-    var onUpdate: ((PlaceSearchUpdate) -> Void)?
+    var onUpdate: ((PlaceSearchUpdate) -> Bool)? {
+        get { feed.onUpdate }
+        set { feed.onUpdate = newValue }
+    }
 
-    private let completer = MKLocalSearchCompleter()
-    /// The completions behind the rows last reported (kept until newer results replace them).
-    private var completions = SuggestionTable<MKLocalSearchCompletion>()
+    /// The completer, the rows' completions (kept while on screen) and the query bookkeeping.
+    private let feed = CompletionFeed(source: MKLocalSearchCompleter())
 
     enum SearchError: Error { case unknownSuggestion, notFound }
 
     override init() {
         super.init()
-        completer.delegate = self
-        completer.resultTypes = [.pointOfInterest, .address]
+        feed.source.delegate = self
+        feed.source.resultTypes = [.pointOfInterest, .address]
     }
 
     func search(_ query: String) {
-        // The rows on screen stay pickable until the new results replace them (`publishResults`).
-        completer.queryFragment = query
+        feed.search(query)
     }
 
     func cancel() {
-        completer.cancel()
+        feed.cancel()
     }
 
     func resolve(_ suggestion: PlaceSuggestion) async throws -> PickedPlace {
-        guard let completion = completions.handle(for: suggestion) else { throw SearchError.unknownSuggestion }
+        guard let completion = feed.handle(for: suggestion) else { throw SearchError.unknownSuggestion }
         let search = MKLocalSearch(request: MKLocalSearch.Request(completion: completion))
         // Not cancelled when it goes stale: the model drops a stale answer.
         let response = try await search.start()
@@ -52,15 +53,12 @@ final class MapsPlaceSearch: NSObject, PlaceSearchService, MKLocalSearchComplete
     // MARK: MKLocalSearchCompleterDelegate
 
     nonisolated func completerDidUpdateResults(_ completer: MKLocalSearchCompleter) {
-        onMain { $0.publishResults() }
+        onMain { $0.feed.publishResults() }
     }
 
     nonisolated func completer(_ completer: MKLocalSearchCompleter, didFailWithError error: Error) {
         let nothingFound = (error as? MKError)?.code == .placemarkNotFound
-        onMain { search in
-            let query = search.completer.queryFragment
-            search.onUpdate?(nothingFound ? .results(query: query, []) : .failed(query: query))
-        }
+        onMain { $0.feed.publishFailure(nothingFound: nothingFound) }
     }
 
     /// The completer calls back on the main thread; the API does not promise it, so check.
@@ -71,11 +69,10 @@ final class MapsPlaceSearch: NSObject, PlaceSearchService, MKLocalSearchComplete
             DispatchQueue.main.async { body(self) }
         }
     }
+}
 
-    private func publishResults() {
-        let rows = completions.publish(completer.results.prefix(PlaceSearchModel.maxRows).map {
-            (title: $0.title, subtitle: $0.subtitle, handle: $0)
-        })
-        onUpdate?(.results(query: completer.queryFragment, rows))
+extension MKLocalSearchCompleter: CompletionSource {
+    var completions: [(title: String, subtitle: String, handle: MKLocalSearchCompletion)] {
+        results.map { (title: $0.title, subtitle: $0.subtitle, handle: $0) }
     }
 }

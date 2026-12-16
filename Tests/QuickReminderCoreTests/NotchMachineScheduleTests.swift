@@ -51,10 +51,11 @@ struct NotchMachineScheduleTests {
         let effects = m.handle(.show)
         #expect(m.phase == .open)
         #expect(m.section == .none)
-        #expect(effects == [.setSettled(false), .animateSection(.none), .scheduleSettle(generation: m.generation)])
+        #expect(effects == [.setSettled(false), .animateSection(.none), .scheduleSettle(generation: m.generation),
+                            .makeKeyAndOrderFront, .scheduleFocusRetries])
         #expect(m.handle(.settleTimerFired(generation: m.generation)) == [.setSettled(true)])
-        // Plain and open: a further show is still a no-op.
-        #expect(m.handle(.show).isEmpty)
+        // Plain and open: a further show only takes the keyboard back.
+        #expect(m.handle(.show) == [.makeKeyAndOrderFront, .scheduleFocusRetries])
         // And the section can be opened again afterwards (the machine is not stuck).
         #expect(m.handle(.sectionChanged(.controls)).contains(.animateSection(.controls)))
     }
@@ -69,7 +70,7 @@ struct NotchMachineScheduleTests {
         #expect(plain.handle(.sectionChanged(.none)).isEmpty, "closing a section that is not open")
     }
 
-    @Test(arguments: [NotchEvent.hide, .save(reduceMotion: false)])
+    @Test(arguments: [NotchEvent.hide, .save(reduceMotion: false), .save(reduceMotion: true), .focusLost])
     func ignoredUnlessOpen(_ leaving: NotchEvent) {
         var m = Self.openMachine()
         _ = m.handle(leaving)

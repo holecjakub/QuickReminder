@@ -118,6 +118,11 @@ struct PlainTextView: NSViewRepresentable {
         /// not stay on the undo stack, they would point at ranges that no longer exist.
         static func reset(_ textView: NSTextView, to text: String) {
             textView.breakUndoCoalescing()
+            // An IME composition in flight would otherwise point at ranges of the old string.
+            if textView.hasMarkedText() {
+                textView.inputContext?.discardMarkedText()
+                textView.unmarkText()
+            }
             textView.string = text
             textView.undoManager?.removeAllActions()
         }

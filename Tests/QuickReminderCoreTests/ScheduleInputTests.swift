@@ -44,6 +44,18 @@ struct ScheduleInputTests {
         ("12:10", "2026-10-23 12:10"),        // a colon is always a time
         ("tomorrow 2pm", "2026-10-24 14:00"), // the en invalid-hint example must parse
         ("  zítra 14:00  ", "2026-10-24 14:00"),
+        // Explicit minutes or a leading zero is a literal 24-hour time; only a bare hour is PM.
+        ("6", "2026-10-23 18:00"),
+        ("06", "2026-10-24 06:00"),
+        ("6:00", "2026-10-24 06:00"),
+        ("06:00", "2026-10-24 06:00"),
+        ("0600", "2026-10-24 06:00"),
+        ("05:30", "2026-10-24 05:30"),
+        ("02:30", "2026-10-24 02:30"),
+        ("530", "2026-10-24 05:30"),
+        ("2.30", "2026-10-24 02:30"),
+        // A day.month already past this year is next year's (the parser's missing-year rule).
+        ("15.10", "2027-10-15 09:00"),
     ])
     func valid(text: String, expected: String) {
         #expect(resolve(text) == expected, "\(text)")

@@ -65,11 +65,60 @@ struct NotchMachineTests {
         #expect(effects.contains(.switchToOpenCanvas))
     }
 
-    @Test func showWhileOpenIsANoOp() {
+    /// A show while open (menu item, URL scheme, Raycast) changes nothing but takes the keyboard
+    /// back: after Cmd-Tab or a click elsewhere the panel may have lost key status.
+    @Test func showWhileOpenRekeysAndRefocuses() {
         var m = Self.machine(in: .open)
         let before = m
-        #expect(m.handle(.show).isEmpty)
+        #expect(m.handle(.show) == [.makeKeyAndOrderFront, .scheduleFocusRetries])
         #expect(m == before)
+    }
+
+    // MARK: - Key status
+
+    /// Leaving the open phase gives key status back at once, so no key equivalent (⌘↩, ⌘D) and
+    /// no keystroke reaches the collapsing panel; the frontmost app gets its typing back.
+    @Test func hideGivesUpKeyStatusImmediately() {
+        var m = Self.machine(in: .open)
+        let effects = m.handle(.hide)
+        #expect(effects.contains(.resignKey))
+        #expect(effects.firstIndex(of: .resignKey) ?? .max < effects.firstIndex(of: .animateClose) ?? .min)
+    }
+
+    @Test(arguments: [false, true])
+    func saveGivesUpKeyStatusImmediately(reduceMotion: Bool) {
+        var m = Self.machine(in: .open)
+        #expect(m.handle(.save(reduceMotion: reduceMotion)).contains(.resignKey))
+    }
+
+    @Test func closingAfterTheSavedHoldDoesNotResignAgain() {
+        var m = Self.machine(in: .saving)
+        #expect(!m.handle(.saveHoldElapsed).contains(.resignKey), "key status went at the save")
+    }
+
+    /// Popovers (list, Location) must not hang over the saved pill.
+    @Test func saveDismissesPopovers() {
+        var m = Self.machine(in: .open)
+        #expect(m.handle(.save(reduceMotion: false)).contains(.postDidHide))
+    }
+
+    /// Cmd-Tab, Settings opening, a click in another of the app's windows: the open panel collapses
+    /// like for a click outside.
+    @Test func focusLossClosesTheOpenPanel() {
+        var m = Self.machine(in: .open)
+        let effects = m.handle(.focusLost)
+        #expect(m.phase == .closing)
+        #expect(effects.contains(.animateClose) && effects.contains(.postDidHide))
+    }
+
+    /// Our own resign (save, hide) arrives while saving / closing and must not cut the hold short.
+    @Test func focusLossIsIgnoredUnlessOpen() {
+        for phase in Self.allPhases where phase != .open {
+            var m = Self.machine(in: phase)
+            let before = m
+            #expect(m.handle(.focusLost).isEmpty, "\(phase)")
+            #expect(m == before, "\(phase)")
+        }
     }
 
     // MARK: - 2. Show from closing (reverse mid-collapse)
@@ -126,7 +175,7 @@ struct NotchMachineTests {
         let save = m.handle(.save(reduceMotion: false))
         #expect(m.phase == .saving)
         #expect(m.badgeShown)
-        #expect(save == [.setSettled(false), .animateSaving, .setIgnoresMouse(true), .resignFirstResponder, .scheduleSaveHold])
+        #expect(save == [.postDidHide, .resignFirstResponder, .resignKey, .setSettled(false), .animateSaving, .setIgnoresMouse(true), .scheduleSaveHold])
 
         let hold = m.handle(.saveHoldElapsed)
         #expect(m.phase == .closing)
@@ -295,7 +344,7 @@ struct NotchMachineTests {
 
     // MARK: - Screen changes
 
-    @Test func screenChangeRelayoutsTheOpenWindowAndSkipsAClosingOne() {
+    @Test func screenChangeRelayoutsTheOpenAndTheClosingWindow() {
         var open = Self.machine(in: .open)
         #expect(open.handle(.screenChanged(hasNotch: true)) == [.configureGeometry, .relayoutOpenWindow])
         #expect(open.phase == .open)
@@ -304,7 +353,9 @@ struct NotchMachineTests {
         #expect(saving.handle(.screenChanged(hasNotch: false)) == [.configureGeometry, .relayoutOpenWindow])
 
         var closing = Self.machine(in: .closing)
-        #expect(closing.handle(.screenChanged(hasNotch: true)) == [.configureGeometry], "the close timer parks on the then-current screen")
+        // Still the open canvas: a reopen within the collapse keeps the window, so it must
+        // already sit on the new screen (the close timer parks on the then-current screen).
+        #expect(closing.handle(.screenChanged(hasNotch: true)) == [.configureGeometry, .relayoutOpenWindow])
         #expect(closing.phase == .closing)
     }
 
@@ -331,6 +382,8 @@ struct NotchMachineTests {
             (.settleTimerFired(generation: m.generation), false), (.settleTimerFired(generation: m.generation &- 1), false),
             (.hoverEntered, false), (.hoverDwellElapsed(reduceMotion: false), false), (.hoverDwellElapsed(reduceMotion: true), false), (.hoverExited, false),
             (.screenChanged(hasNotch: true), false), (.screenChanged(hasNotch: true), true), (.screenChanged(hasNotch: false), false),
+            (.sectionChanged(.none), false), (.sectionChanged(.controls), false), (.sectionChanged(.calendar), false), (.sectionChanged(.location), false),
+            (.focusLost, false),
         ]
     }
 
@@ -338,9 +391,10 @@ struct NotchMachineTests {
     private struct Shape: Hashable {
         let phase: NotchPhase
         let badgeShown, hoverSwollen, hoverArmed, hoverDwellPending: Bool
+        let section: NotchSection
         init(_ m: NotchMachine) {
             phase = m.phase; badgeShown = m.badgeShown; hoverSwollen = m.hoverSwollen
-            hoverArmed = m.hoverArmed; hoverDwellPending = m.hoverDwellPending
+            hoverArmed = m.hoverArmed; hoverDwellPending = m.hoverDwellPending; section = m.section
         }
     }
 
@@ -380,7 +434,15 @@ struct NotchMachineTests {
         #expect(!(hasAnimateOpen && effects.contains(.animateSaving)), "animateOpen + animateSaving — \(context)")
         // Animations and timers match the phase they lead to.
         #expect(hasAnimateOpen == (after.phase == .open && before.phase != .open), "animateOpen ⇔ became open — \(context)")
-        #expect(hasScheduleSettle == hasAnimateOpen, "settle timer accompanies every open — \(context)")
+        let hasAnimateSection = effects.contains { if case .animateSection = $0 { return true } else { return false } }
+        #expect(!hasAnimateOpen || hasScheduleSettle, "settle timer accompanies every open — \(context)")
+        #expect(hasScheduleSettle == (hasAnimateOpen || hasAnimateSection), "settle timer only for an open or a section spring — \(context)")
+        // Sections only exist on the open panel; a change while open springs the blob.
+        #expect(after.section == .none || after.phase == .open, "section outside open — \(context)")
+        #expect(hasAnimateSection == (before.phase == .open && after.phase == .open && before.section != after.section), "animateSection ⇔ section changed while open — \(context)")
+        // Key status: taken only for the open panel, given back as soon as it stops being open.
+        #expect(!effects.contains(.makeKeyAndOrderFront) || after.phase == .open, "makeKey for a non-open phase — \(context)")
+        #expect(effects.contains(.resignKey) == (before.phase == .open && after.phase != .open), "resignKey ⇔ left open — \(context)")
         #expect(effects.contains(.scheduleClose) == (after.phase == .closing && before.phase != .closing), "scheduleClose ⇔ became closing — \(context)")
         #expect(effects.contains(.animateClose) == effects.contains(.scheduleClose), "animateClose ⇔ scheduleClose — \(context)")
         #expect(effects.contains(.scheduleSaveHold) == (after.phase == .saving && before.phase != .saving), "scheduleSaveHold ⇔ became saving — \(context)")
@@ -394,9 +456,13 @@ struct NotchMachineTests {
         #expect(!effects.contains(.cancelHoverDwell) || (before.hoverDwellPending && !after.hoverDwellPending), "cancelHoverDwell — \(context)")
         #expect(!effects.contains(.haptic) || (before.hoverDwellPending && !after.hoverDwellPending && before.hoverArmed), "haptic only when an armed dwell elapses — \(context)")
         #expect(!effects.contains(.swellHover) || effects.contains(.haptic), "swell always comes with the haptic — \(context)")
-        // The generation never goes backwards and only moves on show / save.
+        // The generation never goes backwards and moves exactly when a settle timer starts (an open,
+        // a section spring) or the saved choreography begins: every pending settle is then stale.
         #expect(after.generation >= before.generation, "generation — \(context)")
-        #expect((after.generation != before.generation) == (hasAnimateOpen || effects.contains(.animateSaving)), "generation bump ⇔ show/save — \(context)")
+        #expect((after.generation != before.generation) == (hasScheduleSettle || effects.contains(.animateSaving)), "generation bump ⇔ settle scheduled / save — \(context)")
+        for case .scheduleSettle(let g) in effects {
+            #expect(g == after.generation, "settle carries the new generation — \(context)")
+        }
         // Each effect at most once per transition.
         #expect(Set(effects).count == effects.count, "duplicate effect — \(context)")
         // Leaving the parked state or reopening must never leave a swell behind.
@@ -430,14 +496,18 @@ struct NotchMachineTests {
         for phase in Self.allPhases {
             sequences += Self.explore(from: Self.machine(in: phase), depth: depth, memo: &memo, shapes: &shapes)
         }
-        // 5 starting phases × Σ_{k=1..5} 18^k distinct sequences.
+        // 5 starting phases × Σ_{k=1..5} 23^k distinct sequences.
         let alphabetSize = Self.alphabet(for: NotchMachine()).count
         var perStart = 0, power = 1
         for _ in 1...depth { power *= alphabetSize; perStart += power }
-        #expect(alphabetSize == 18)
+        #expect(alphabetSize == 23)
         #expect(sequences == Self.allPhases.count * perStart)
-        // The reachable state space is tiny (5 phases × 4 flags ≤ 80 shapes) and always includes every phase.
-        #expect(shapes.count == 17, "a new flag or phase changes the reachable state space — update this on purpose")
+        // The reachable state space is tiny and always includes every phase and, while open, every
+        // section (17 shapes without sections; each of the 2 open shapes × 3 more sections = 23).
+        #expect(shapes.count == 23, "a new flag or phase changes the reachable state space — update this on purpose")
+        for section: NotchSection in [.none, .controls, .calendar, .location] {
+            #expect(shapes.contains { $0.phase == .open && $0.section == section }, "\(section) reachable")
+        }
         for phase in Self.allPhases {
             #expect(shapes.contains { $0.phase == phase }, "\(phase) reachable")
         }

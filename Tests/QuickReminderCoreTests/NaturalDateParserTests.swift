@@ -293,8 +293,9 @@ struct NaturalDateParserTests {
         pragueNowComponents.hour = 10
         let pragueNow = prague.date(from: pragueNowComponents)!
 
-        // 2027-03-28 02:30 does not exist in Prague; the parser must move forward to 03:00
-        // rather than collapsing back to midnight.
+        // 2027-03-28 02:30 does not exist in Prague; the parser shifts it by the gap to 03:30
+        // (ScheduleDefaults.at, the same policy as the Set Date controls) rather than
+        // collapsing back to midnight.
         guard let suggestion = NaturalDateParser.parse("schůzka 28.3.2027 v 2:30 ráno", now: pragueNow, calendar: prague) else {
             Issue.record("\"schůzka 28.3.2027 v 2:30 ráno\" should parse")
             return
@@ -304,9 +305,10 @@ struct NaturalDateParserTests {
         expected.month = 3
         expected.day = 28
         expected.hour = 3
+        expected.minute = 30
         let target = prague.date(from: expected)!
         #expect(suggestion.date == target,
-                "DST gap time moves forward to 03:00 (got \(prague.dateComponents([.hour, .minute], from: suggestion.date)))")
+                "DST gap time moves forward to 03:30 (got \(prague.dateComponents([.hour, .minute], from: suggestion.date)))")
         #expect(suggestion.hasTime, "DST case has a time")
         #expect(NaturalDateParser.removingMatch(from: "schůzka 28.3.2027 v 2:30 ráno", suggestion: suggestion) == "schůzka",
                 "DST case strips to \"schůzka\"")
@@ -333,9 +335,10 @@ struct NaturalDateParserTests {
             Issue.record("\"tomorrow report for friday\" should parse")
             return
         }
-        #expect(suggestion.matchedText == "for friday" || suggestion.matchedText == "friday",
-                "right-most phrase is used, got \"\(suggestion.matchedText)\"")
+        #expect(suggestion.matchedText == "friday", "right-most phrase is used, got \"\(suggestion.matchedText)\"")
         #expect(suggestion.date == ndpDate(2026, 9, 25), "right-most phrase resolves to friday")
+        #expect(!suggestion.hasTime)
+        #expect(NaturalDateParser.removingMatch(from: "tomorrow report for friday", suggestion: suggestion) == "tomorrow report")
     }
 
     @Test
