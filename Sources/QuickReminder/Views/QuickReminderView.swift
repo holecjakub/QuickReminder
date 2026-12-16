@@ -22,12 +22,13 @@ struct QuickReminderView: View {
     @State private var flagged: Bool = false
     @State private var urgent: Bool = false
     /// The reminder is saved and ReminderKit is turning Urgent on (`UrgentAlarm`); the panel
-    /// collapses once that is done, and no second save may start meanwhile.
+    /// collapses once that is done. Meanwhile the panel takes no edits and no second save: they
+    /// would be lost with the draft.
     @State private var urgentInFlight: Bool = false
     /// Bumped on every show: a late Urgent result only acts on the panel that started its save.
     @State private var panelSession: Int = 0
     /// Urgent failed after that panel closed: said on the next open.
-    @State private var pendingUrgentFailure: Bool = false
+    @State private var pendingUrgentFailure: UrgentAlarm.Failure? = nil
     @State private var location = ReminderLocation()
     @State private var showListPicker: Bool = false
     @State private var showLocationField: Bool = false
@@ -76,6 +77,7 @@ struct QuickReminderView: View {
                 remindersService: remindersService,
                 selectedListId: $selectedListId,
                 showListPicker: $showListPicker,
+                isLocked: urgentInFlight,
                 onClose: { PanelController.shared.hide() }
             )
             .padding(.top, 8)
@@ -84,12 +86,14 @@ struct QuickReminderView: View {
                 title: $title,
                 notes: $notes,
                 onSubmit: submitFromTextRow,
-                onTab: { applySuggestionIfAny() }
+                onTab: { applySuggestionIfAny() },
+                isLocked: urgentInFlight
             )
             .padding(.top, 10)
 
             // The plain panel never changes for a section: chip slot and bottom bar stay put.
             regularBottom
+                .disabled(urgentInFlight)
 
             // In notch: Set Date or Location (one at a time) is appended below the bottom bar; the
             // blob grows downward only.
@@ -108,6 +112,7 @@ struct QuickReminderView: View {
                     onSaveReminder: { saveReminder(afterSection: true) },
                     handoff: handoff
                 )
+                .disabled(urgentInFlight)
                 // Takes the rest of the grown panel; only its rows scroll when the screen clamps the
                 // height (everything above is the fixed plain panel).
                 .frame(maxHeight: .infinity, alignment: .top)
@@ -123,6 +128,7 @@ struct QuickReminderView: View {
                     onSaveReminder: { saveReminder(afterSection: true) },
                     handoff: handoff
                 )
+                .disabled(urgentInFlight)
                 .frame(maxHeight: .infinity, alignment: .top)
                 .padding(.bottom, Theme.horizontalPadding)
                 .notchSectionTransition()
@@ -138,9 +144,9 @@ struct QuickReminderView: View {
             resetState()
             panelSession += 1
             urgentInFlight = false
-            if pendingUrgentFailure {
-                pendingUrgentFailure = false
-                showUrgentFailure()
+            if let failure = pendingUrgentFailure {
+                pendingUrgentFailure = nil
+                showUrgentFailure(failure)
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .panelDidHide)) { _ in
@@ -285,7 +291,7 @@ struct QuickReminderView: View {
     private var setDateShortcut: some View {
         Button("") {
             // Only while the panel takes input: never a section on a closing panel.
-            if !saveButtonYielded, PanelController.shared.isAcceptingInput { openSetDate() }
+            if !saveButtonYielded, !urgentInFlight, PanelController.shared.isAcceptingInput { openSetDate() }
         }
             .keyboardShortcut("d", modifiers: .command)
             .opacity(0)
@@ -373,6 +379,7 @@ struct QuickReminderView: View {
 
     /// ↩ in the title or notes: the open in-notch section's commit (Set / Done), otherwise save.
     private func submitFromTextRow() {
+        guard !urgentInFlight else { return }   // saved; Urgent is being turned on
         switch ScheduleCommit.textRowSubmit(sectionOpen: sectionOpen, canSave: canSave) {
         case .commitSection: NotificationCenter.default.post(name: .sectionCommitRequested, object: nil)
         case .saveReminder: saveReminder()
@@ -390,8 +397,16 @@ struct QuickReminderView: View {
     /// switch (the section beeps). Closing a section (Cancel, Esc, its own button) never writes.
     private func switchSection(to target: NotchSection) {
         guard PanelController.shared.isAcceptingInput else { return }
-        if sectionOpen, notch.section != target, !handoff.commitForSwitch() { return }
-        PanelController.shared.setSection(target)
+        guard sectionOpen, notch.section != target else {
+            PanelController.shared.setSection(target)
+            return
+        }
+        let origin = notch.section
+        handoff.commitForSwitch {
+            // Location may have waited for a pick: only if it is still the open section.
+            guard PanelController.shared.isAcceptingInput, notch.section == origin else { return }
+            PanelController.shared.setSection(target)
+        }
     }
 
     /// The location button in notch style: opens Location below the bar (switching over from Set
@@ -406,13 +421,18 @@ struct QuickReminderView: View {
     /// untouched one as it is, and beeps without saving for an invalid one; Location
     /// (`LocationDraft.saveDecision`) applies an edited field, then saves. The section calls back
     /// with `afterSection: true`.
-    private func saveReminder(afterSection: Bool = false) {
+    private func saveReminder(afterSection: Bool = false, settled: Bool = false) {
         guard !saveButtonYielded else { return }   // already saved; the ✓ is flying
         guard !urgentInFlight else { return }      // saved; Urgent is being turned on
         // A key equivalent that still lands on a closing panel (collapse, Reduce Motion) never saves.
         guard PanelController.shared.isAcceptingInput else { return }
         guard afterSection || !sectionOpen else {
             NotificationCenter.default.post(name: .sectionSaveRequested, object: nil)
+            return
+        }
+        // Popover style: a place being loaded is written first (`SectionHandoff.whenSettled`).
+        if showLocationField, !settled {
+            handoff.whenSettled { saveReminder(afterSection: afterSection, settled: true) }
             return
         }
         // Like iOS Reminders: an un-dismissed date phrase is applied automatically on save
@@ -464,17 +484,19 @@ struct QuickReminderView: View {
     }
 
     /// The reminder is saved; Urgent goes on through ReminderKit off the main actor (a synchronous
-    /// XPC round trip), then the panel collapses as after any save (`ReminderComposer.urgentOutcome`).
-    /// If ReminderKit fails (a macOS update can break the private API), the reminder stays saved
+    /// XPC round trip, waited for at most `UrgentAlarm.timeLimit`), then the panel collapses as after
+    /// any save (`ReminderComposer.urgentOutcome`). If ReminderKit fails (a macOS update can break the
+    /// private API), has no Urgent for the list's account or does not answer in time, the reminder stays saved
     /// without Urgent and the user is told: now, with the draft cleared so ✓ cannot save it twice,
     /// or on the next open when the panel closed meanwhile.
     private func turnOnUrgent(reminderID: String) {
         urgentInFlight = true
         let session = panelSession
         Task {
-            let failure = await Task.detached(priority: .userInitiated) {
-                UrgentAlarm.enable(reminderID: reminderID)
-            }.value
+            let failure = await UrgentAlarm.enableInTime(
+                enable: { UrgentAlarm.enable(reminderID: reminderID) },
+                late: { NSLog("QuickReminder: late Urgent result for %@: %@", reminderID, $0.map { String(describing: $0) } ?? "on") }
+            )
             if let failure {
                 NSLog("QuickReminder: Urgent failed for %@: %@", reminderID, String(describing: failure))
             }
@@ -484,10 +506,12 @@ struct QuickReminderView: View {
             case .collapse:
                 PanelController.shared.collapseAfterSave()
             case .clearDraftAndShowFailure:
+                // An open in-notch section still holds the saved draft's date / place.
+                if sectionOpen { PanelController.shared.setSection(.none) }
                 resetState()
-                showUrgentFailure()
+                if let failure { showUrgentFailure(failure) }
             case .showFailureOnNextOpen:
-                pendingUrgentFailure = true
+                pendingUrgentFailure = failure
                 NSSound.beep()
             case .nothing:
                 break
@@ -496,12 +520,13 @@ struct QuickReminderView: View {
     }
 
     /// The Urgent failure notice: stays until the user types, spoken by VoiceOver.
-    private func showUrgentFailure() {
+    private func showUrgentFailure(_ failure: UrgentAlarm.Failure) {
+        let message = ReminderComposer.urgentFailedMessage(failure)
         withAnimation(.easeOut(duration: 0.2)) {
-            saveError = SaveErrorNotice(message: ReminderComposer.urgentFailedMessage,
+            saveError = SaveErrorNotice(message: message,
                                         title: title, dueDate: dueDate, sticky: true)
         }
-        AccessibilityNotification.Announcement(ReminderComposer.urgentFailedMessage).post()
+        AccessibilityNotification.Announcement(message).post()
         NSSound.beep()
     }
 

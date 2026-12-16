@@ -7,6 +7,8 @@ struct InputView: View {
     let onSubmit: () -> Void
     /// Return true to consume Tab (used to accept a date suggestion).
     var onTab: () -> Bool = { false }
+    /// No edits (`PlainTextView.isLocked`).
+    var isLocked: Bool = false
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -21,7 +23,8 @@ struct InputView: View {
                     placeholderColor: Theme.placeholder,
                     identifier: "title",
                     onSubmit: onSubmit,
-                    onTab: onTab
+                    onTab: onTab,
+                    isLocked: isLocked
                 )
 
                 PlaceholderTextField(
@@ -31,7 +34,8 @@ struct InputView: View {
                     placeholderColor: Theme.placeholderSecondary,
                     identifier: "notes",
                     onSubmit: onSubmit,
-                    maxLength: 10_000
+                    maxLength: 10_000,
+                    isLocked: isLocked
                 )
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -50,6 +54,7 @@ struct PlaceholderTextField: View {
     let onSubmit: () -> Void
     var onTab: () -> Bool = { false }
     var maxLength: Int = 2_000
+    var isLocked: Bool = false
     @Environment(\.listAccent) private var accent
 
     var body: some View {
@@ -62,7 +67,8 @@ struct PlaceholderTextField: View {
                 placeholder: placeholder,
                 onSubmit: onSubmit,
                 onTab: onTab,
-                maxLength: maxLength
+                maxLength: maxLength,
+                isLocked: isLocked
             )
             Text(placeholder)
                 .font(.system(size: pointSize, weight: .regular))

@@ -29,9 +29,14 @@ struct DateSuggestion: Equatable, Sendable {
 ///   - **Bare numbers are never times.** `at 2` needs `at` / `v` / `ve` / `od` / `do` / `kolem`,
 ///     or am/pm, or a `:` minute separator, or a day-part suffix ("v 8 ráno"). So "buy 2 apples",
 ///     "iPhone 17" and "call 5 people" produce no match.
-///   - A **bare hour after a preposition** ("at 5", "ve 3") must end the text or a clause, or sit
-///     next to another date phrase: "call at 5" and "ve 3 zítra" match, "look at 5 houses" and
-///     "byt v 3 patře" do not.
+///   - A **bare hour after a preposition** ("at 5", "ve 3") must end the text or a clause, start
+///     the title, carry a unit ("v 8 hodin", "at 3 o'clock"), come before a joining word ("at 5
+///     with Anna", "v 7 u kina") or sit next to another date phrase; "look at 5 houses" and
+///     "byt v 3 patře" do not match. A number that belongs to something else ("do 20 %", "v 3.
+///     patře", "do 2,5") is never an hour.
+///   - **od / do** mostly introduce limits: a bare hour counts only at the end ("do 5") or next to
+///     a day, "do 15." is the 15th and no time, and "do 15.12" is 15 December. "od 9 do 17" is due
+///     at its start when a day, minutes or "hodin" mark it as a time range; "do 17" stays in the title.
 ///   - **Dotted minutes** ("12.30") need a time preposition, am/pm or a day right before them:
 ///     "v 12.30" and "zítra 14.30" are times, "Refund 12.50" (also before "tomorrow") is not.
 ///     A bare `D.MM` whose second part is 10…12 is a Czech day.month, like the Set Date field
@@ -43,13 +48,11 @@ struct DateSuggestion: Equatable, Sendable {
 ///     day parts ("ráno", "večer") stand on their own.
 ///   - **Slash dates** must end the text or a clause, follow a date preposition ("on 3/12") or
 ///     sit next to another date phrase; "Buy 1/2 kg flour" and "24/7" are never dates.
-/// * **"next X" == "X"**: both `friday` and `next friday` resolve to the next occurrence
-///   *strictly after* today. The same holds for Czech `pátek` / `příští pátek`. This keeps
-///   the behaviour predictable; the "the friday after the coming one" reading is not implemented.
 /// * **Hours**: explicit minutes ("v 6:00", "v 12.30") or a leading zero ("v 05", "at 05:15")
 ///   are literal 24-hour times. A bare hour without am/pm or a day part is ambiguous: 1…6 are
 ///   read as PM ("at 3" → 15:00, "v půl třetí" → 14:30), 7…12 literally ("at 9" → 09:00).
-///   English "at H:MM" follows the bare-hour rule ("at 3:30" → 15:30), so it agrees with "at 3". An adjacent
+///   English H:MM follows the bare-hour rule ("at 3:30", "tomorrow 3:30" → 15:30), so it agrees
+///   with "at 3"; text with no language signal ("6:00", "vlak 5:30") is literal. An adjacent
 ///   day part re-reads any clock time without am/pm or a leading zero: evening / afternoon /
 ///   tonight move it to the PM ("tonight at 8" → 20:00, "tonight at 6:30" → 18:30), morning keeps
 ///   it AM ("tomorrow morning at 5" → 05:00, "půl třetí ráno" → 02:30). Hour 12 is left alone
@@ -104,7 +107,7 @@ enum NaturalDateParser {
                 !other.isBareDayMonth && adjacent(other.range, candidate.range, in: normalized)
             })
         }
-        let times = timeCandidates(normalized)
+        let times = timeCandidates(normalized, original: text, czech: czech)
             .filter { !overlaps($0.range, offsets) && !overlaps($0.range, days) }
 
         let all = (offsets + days + times).sorted { $0.range.location < $1.range.location }
@@ -362,6 +365,21 @@ enum NaturalDateParser {
         return words.contains { czechHintWords.contains(String($0)) }
     }
 
+    /// English words that mark a title without Czech signals as English, so "tomorrow 3:30" reads
+    /// like "at 3". Words that are also Czech ("on", "to", "do", "a") are left out: a title with no
+    /// signal keeps the literal time ("vlak 5:30").
+    private static let englishHintWords: Set<String> = Set([
+        "today", "tonight", "tomorrow", "tmrw", "tmr", "next", "this", "weekend", "week", "month",
+        "morning", "afternoon", "evening", "night",
+        "at", "by", "the", "with", "for", "and", "from", "until", "till", "about", "my", "of",
+        "call", "meet", "meeting", "buy", "pick", "send", "email", "finish", "pay", "book", "check",
+        "dentist", "doctor", "lunch", "dinner", "appointment", "flight", "train", "report"
+    ]).union(["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"])
+
+    private static func looksEnglish(_ normalized: String) -> Bool {
+        normalized.split { !$0.isLetter }.contains { englishHintWords.contains(String($0)) }
+    }
+
     // MARK: - Regex helpers
 
     private static func makeRegex(_ pattern: String) -> NSRegularExpression {
@@ -564,13 +582,14 @@ enum NaturalDateParser {
     )
 
     /// 1: at/v/ve/od/do/kolem  2: hour  3: minutes after ':'  4: minutes after '.'  5: am/pm
-    /// 6: day-part suffix
+    /// 6: an hour unit ("hodin", "h", "o'clock")  7: day-part suffix
     ///
     /// The minute lookahead `(?!\d|\.\d)` tolerates a sentence-final period ("ve 14.30.") while
     /// still refusing the middle of a dotted date ("12.30.2026").
     private static let numericTimeRegex = makeRegex(
         "(?<![\\p{L}\\d])(?:(at|v|ve|od|do|kolem)\\s+)?(\\d{1,2})(?::(\\d{2})|\\.(\\d{2})(?!\\d|\\.\\d))?(?!\\d)"
-        + "(?:\\s*(am|pm)(?![\\p{L}]))?"
+        + "(?:\\s*(am|pm|a\\.m\\.?|p\\.m\\.?)(?![\\p{L}]))?"
+        + "(?:\\s*(hodin[auye]?|hod\\.?|h|o['’]clock)(?![\\p{L}\\d]))?"
         + "(?:\\s+" + dayPartSuffixPattern + ")?"
     )
 
@@ -612,7 +631,10 @@ enum NaturalDateParser {
 
         for match in matches(bareDayMonthRegex, text) {
             // After a time preposition "v 15.11" is 15:11 (`timeCandidates`).
-            guard group(match, 1, in: text) == nil,
+            // "do 15.12" / "od 24.12" is a deadline or a start date.
+            let prefix = group(match, 1, in: text)
+            guard prefix == nil || prefix == "do" || prefix == "od",
+                  !isAmount(match.range, in: text),
                   let day = group(match, 2, in: text).flatMap(Int.init),
                   let second = group(match, 3, in: text),
                   isBareDayMonth(day: day, secondPart: Substring(second)),
@@ -681,6 +703,60 @@ enum NaturalDateParser {
         guard let rest = Range(NSRange(location: end, length: text.utf16.count - end), in: text) else { return false }
         guard let next = text[rest].first(where: { !$0.isWhitespace }) else { return true }
         return !next.isLetter && !next.isNumber
+    }
+
+    /// A currency, percent or other symbol, or a unit of money / measure, follows: "20 %", "5.10 Kč".
+    private static func isAmount(_ range: NSRange, in text: String) -> Bool {
+        let rest = following(range, in: text).drop { $0.isWhitespace }
+        guard let next = rest.first else { return false }
+        if next.isCurrencySymbol || next.isMathSymbol || "%‰°*/#".contains(next) { return true }
+        return amountUnits.contains(String(rest.prefix { $0.isLetter }))
+    }
+
+    private static let amountUnits: Set<String> = ["kc", "czk", "eur", "euro", "usd", "gbp", "kg", "g", "km", "m", "cm", "mm", "l", "ml"]
+
+    private static func following(_ range: NSRange, in text: String) -> Substring {
+        let end = range.location + range.length
+        guard let rest = Range(NSRange(location: end, length: text.utf16.count - end), in: text) else { return "" }
+        return text[rest]
+    }
+
+    /// The number of a bare hour ("v 8", "do 5") belongs to something else: an amount ("do 20 %"),
+    /// a decimal or a date ("do 2,5", "od 1.10.2025"), an ordinal ("v 3. patře"), a numeric range
+    /// ("at 5-6 people"). Never a time then, not even next to a day.
+    private static func isPartOfAnotherNumber(_ range: NSRange, in original: String, normalized: String) -> Bool {
+        if isAmount(range, in: normalized) { return true }
+        let rest = following(range, in: original)
+        guard let mark = rest.first else { return false }
+        let after = rest.dropFirst()
+        switch mark {
+        case ",", "-", "–", "—", ":": return after.first?.isNumber == true
+        case ".": return after.first?.isNumber == true || after.drop { $0.isWhitespace }.first?.isLowercase == true
+        default: return false
+        }
+    }
+
+    /// Words that continue a title after a time ("at 5 with Anna", "v 7 u kina").
+    private static let joiningWords: Set<String> = [
+        "with", "in", "on", "for", "at", "about", "near", "before", "after", "from",
+        "s", "se", "u", "na", "v", "ve", "k", "ke", "pred", "po", "kvuli"
+    ]
+
+    /// Whether a bare hour after `prefix` is a time by itself. "look at 5 houses" and "byt v 3
+    /// patře" are not: it needs an hour unit, the end of the text or clause, the start of the title
+    /// or a joining word after it. "do" / "od" mostly introduce limits, so they only take the end
+    /// ("do 5"; "do 15." is the 15th, "do 2 hodin" within two hours).
+    private static func bareHourStandsAlone(_ range: NSRange, prefix: String?, hasUnit: Bool, in text: String) -> Bool {
+        if prefix == "do" || prefix == "od" {
+            if hasUnit { return prefix == "od" }
+            return endsClause(range, in: text) && following(range, in: text).first != "."
+        }
+        if hasUnit || endsClause(range, in: text) { return true }
+        let rest = following(range, in: text)
+        guard rest.first?.isWhitespace == true else { return false }
+        if prefix != "kolem", let head = Range(NSRange(location: 0, length: range.location), in: text),
+           text[head].allSatisfy(\.isWhitespace) { return true }
+        return joiningWords.contains(String(rest.drop { $0.isWhitespace }.prefix { $0.isLetter }))
     }
 
     /// The word right before `range` is a date preposition ("on 3/12").
@@ -770,15 +846,28 @@ enum NaturalDateParser {
 
     // MARK: - Time candidates
 
-    private static func timeCandidates(_ text: String) -> [Candidate] {
+    private static func timeCandidates(_ text: String, original: String, czech: Bool) -> [Candidate] {
         var found: [Candidate] = []
+        let english = !czech && looksEnglish(text)
 
-        for match in matches(numericTimeRegex, text) {
+        let numeric = matches(numericTimeRegex, text)
+        // "od 9 do 17": due at the start; the end is not a time of its own and stays in the title.
+        var rangeStarts: [Int: NSTextCheckingResult] = [:]
+        var rangeEnds: Set<Int> = []
+        for index in numeric.indices.dropLast()
+        where group(numeric[index], 1, in: text) == "od" && group(numeric[index + 1], 1, in: text) == "do"
+            && adjacent(numeric[index].range, numeric[index + 1].range, in: text) {
+            rangeStarts[index] = numeric[index + 1]
+            rangeEnds.insert(index + 1)
+        }
+
+        for (index, match) in numeric.enumerated() where !rangeEnds.contains(index) {
             let prefix = group(match, 1, in: text)
             guard let hourText = group(match, 2, in: text), var hour = Int(hourText) else { continue }
             let minuteText = group(match, 3, in: text) ?? group(match, 4, in: text)
-            let meridiem = group(match, 5, in: text)
-            let suffix = group(match, 6, in: text)
+            let meridiem = group(match, 5, in: text)?.replacingOccurrences(of: ".", with: "")
+            let hasUnit = group(match, 6, in: text) != nil
+            let suffix = group(match, 7, in: text)
 
             // A bare number is never a time.
             guard prefix != nil || meridiem != nil || minuteText != nil || suffix != nil else { continue }
@@ -799,16 +888,26 @@ enum NaturalDateParser {
                 hour = shifted(hour, by: suffix)
             } else if !leadingZero {
                 flexibleHour = hour
-                // English "at 3:30" reads like "at 3" (15:30); Czech "v 6:00" is literal.
-                if minuteText == nil || prefix == "at" { hour = disambiguate(hour) }
+                // English "at 3:30" / "tomorrow 3:30" reads like "at 3" (15:30); Czech "v 6:00" and
+                // text with no language to go by ("6:00") are literal.
+                if minuteText == nil || prefix == "at" || (prefix == nil && english) { hour = disambiguate(hour) }
             }
             guard hour <= 23 else { continue }
             // "at 5" alone is also "look at 5 houses": it needs a clause end or a neighbour.
             let bareHour = minuteText == nil && meridiem == nil && suffix == nil
+            if bareHour, isPartOfAnotherNumber(match.range, in: original, normalized: text) { continue }
+            let anchored: Bool
+            if let end = rangeStarts[index] {
+                // "od 1 do 10" alone is any range: it needs minutes or hours at its end, or a day.
+                if isPartOfAnotherNumber(end.range, in: original, normalized: text) { continue }
+                anchored = [3, 4, 6].contains { end.range(at: $0).location != NSNotFound }
+            } else {
+                anchored = bareHour && bareHourStandsAlone(match.range, prefix: prefix, hasUnit: hasUnit, in: text)
+            }
             found.append(Candidate(range: match.range,
                                    payload: .clock(TimeInfo(hour: hour, minute: minute, flexibleHour: flexibleHour)),
                                    needsAnchor: bareHour,
-                                   anchored: bareHour && endsClause(match.range, in: text),
+                                   anchored: anchored,
                                    needsPrecedingDay: needsPrecedingDay))
         }
 

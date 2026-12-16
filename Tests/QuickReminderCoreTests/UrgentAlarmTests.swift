@@ -45,7 +45,7 @@ struct UrgentAlarmTests {
 
     /// A missing API or a refused save will not change on a retry.
     @Test func otherFailuresAreFinal() {
-        for failure in [UrgentAlarm.Failure.unavailable("REMStore"), .saveFailed("denied")] {
+        for failure in [UrgentAlarm.Failure.unavailable("REMStore"), .saveFailed("denied"), .unsupportedList] {
             let fake = FakeSetter([failure, nil])
             #expect(fake.enable("ID") == failure)
             #expect(fake.calls.count == 1)
@@ -56,6 +56,28 @@ struct UrgentAlarmTests {
         let fake = FakeSetter([nil])
         #expect(fake.enable("ID", attempts: 0) == nil)
         #expect(fake.calls.count == 1)
+    }
+
+    // MARK: The time limit
+
+    @Test func anAnswerInTimeIsPassedOn() async {
+        #expect(await UrgentAlarm.enableInTime(limit: .seconds(30), enable: { nil }) == nil)
+        #expect(await UrgentAlarm.enableInTime(limit: .seconds(30), enable: { .unsupportedList }) == .unsupportedList)
+    }
+
+    /// A hung ReminderKit call: the panel gets `.timedOut`, the real result only reaches `late`.
+    @Test func aHungCallTimesOutAndReportsLate() async {
+        let release = DispatchSemaphore(value: 0)
+        let (lateResults, lateResult) = AsyncStream<UrgentAlarm.Failure?>.makeStream()
+        let failure = await UrgentAlarm.enableInTime(
+            limit: .milliseconds(20),
+            enable: { release.wait(); return .saveFailed("late") },
+            late: { lateResult.yield($0); lateResult.finish() })
+        #expect(failure == .timedOut)
+        release.signal()
+        var received: [UrgentAlarm.Failure?] = []
+        for await result in lateResults { received.append(result) }
+        #expect(received == [.saveFailed("late")])
     }
 
     /// The real bridge refuses an id that is not a UUID before touching ReminderKit, as a final

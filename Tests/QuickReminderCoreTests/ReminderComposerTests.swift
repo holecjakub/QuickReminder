@@ -180,9 +180,13 @@ struct ReminderComposerTests {
         #expect(ReminderComposer.urgentOutcome(failure: failed, sameSession: false) == .showFailureOnNextOpen)
     }
 
-    /// The text SPEC promises.
+    /// The texts SPEC promises: an account without Urgent and a missing answer are not "didn't turn on".
     @Test func urgentFailedMessage() {
-        #expect(ReminderComposer.urgentFailedMessage == "Saved, but Urgent didn't turn on. Set it in Reminders.")
+        for failure in [UrgentAlarm.Failure.unavailable("x"), .notFound("x"), .saveFailed("x")] {
+            #expect(ReminderComposer.urgentFailedMessage(failure) == "Saved, but Urgent didn't turn on. Set it in Reminders.")
+        }
+        #expect(ReminderComposer.urgentFailedMessage(.unsupportedList) == "Saved, but this list doesn't support Urgent.")
+        #expect(ReminderComposer.urgentFailedMessage(.timedOut) == "Saved, but Urgent may be off. Check it in Reminders.")
     }
 
     /// A set date and a date phrase in the title both win over the one-hour default.

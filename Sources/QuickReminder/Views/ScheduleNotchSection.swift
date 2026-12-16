@@ -137,7 +137,7 @@ struct ScheduleNotchSection: View {
         .onAppear {
             syncTimeText()
             appeared = true
-            handoff.register(handoffToken) { commitForSwitch() }
+            handoff.register(handoffToken) { proceed in if commitForSwitch() { proceed() } }
             DispatchQueue.main.async { focus = .text }
         }
         .onDisappear {

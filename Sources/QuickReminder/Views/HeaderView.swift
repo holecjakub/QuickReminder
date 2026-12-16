@@ -6,6 +6,8 @@ struct HeaderView: View {
     @ObservedObject var remindersService: RemindersService
     @Binding var selectedListId: String
     @Binding var showListPicker: Bool
+    /// The list can no longer change (the reminder is saved); Close still works.
+    var isLocked: Bool = false
     let onClose: () -> Void
     @Environment(\.listAccent) private var accent
 
@@ -41,6 +43,7 @@ struct HeaderView: View {
                 )
                 .ownedByPanel()
             }
+            .disabled(isLocked)
             .accessibilityLabel("Choose list")
 
             Spacer(minLength: 12)

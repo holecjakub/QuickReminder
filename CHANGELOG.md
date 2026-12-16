@@ -6,7 +6,7 @@ All notable changes to QuickReminder. Format: [Keep a Changelog](https://keepach
 
 ### Added
 
-- Urgent: the alarm button next to the flag marks a reminder as Urgent, so it rings like an alarm at its due time, on your iPhone too. Without a date it is due in an hour. Uses Apple's private ReminderKit (no public API exists); if a macOS update breaks it, the reminder is still saved and the panel tells you Urgent didn't turn on.
+- Urgent: the alarm button next to the flag marks a reminder as Urgent, so it rings like an alarm at its due time, on your iPhone too. Without a date it is due in an hour. Uses Apple's private ReminderKit (no public API exists); if a macOS update breaks it, or the list's account doesn't support Urgent, the reminder is still saved and the panel tells you.
 
 ### Changed
 
@@ -22,11 +22,14 @@ All notable changes to QuickReminder. Format: [Keep a Changelog](https://keepach
 - The list picker (and the Set Date and Location popovers) no longer opens behind the panel.
 - Reopening right after a display change mid-collapse used the old screen.
 - The hotkey recorder refuses system and editing shortcuts (⌘V, ⌘Q, ⌘Tab…); the menu bar tooltip shows the current shortcut.
-- Times with minutes or a leading zero (“v 6:00”, “06:30”) no longer jump to the afternoon; English “at 3:30” still means 15:30, like “at 3”.
+- Times with minutes or a leading zero (“v 6:00”, “06:30”) no longer jump to the afternoon; English “at 3:30” and “tomorrow 3:30” still mean 15:30, like “at 3”.
 - “zítra 14.30” / “v pondělí 10.15” keep the time, and “zítra 10.12” is 10:12 tomorrow, not 10 Dec.
 - “tomorrow morning at 9” / “zítra večer v 8” keep the day.
 - Prices, fractions, “24/7”, “Good morning” and “look at 5 houses” no longer become dates.
-- “zubař 15.11” reads 15 Nov like the Set Date field.
+- “zubař 15.11” reads 15 Nov like the Set Date field, and “odevzdat do 15.12” is 15 December instead of 15:12.
+- “školení zítra od 9 do 17” is tomorrow at 9:00, and the title keeps “do 17”.
+- “v 8 hodin”, “ve 14 h”, “at 3 o'clock” and “at 3 p.m.” no longer leave the unit in the title.
+- Limits and floors (“do 20 %”, “do 15.”, “v 3. patře”) are not times.
 - Titles keep their closing brackets, quotes and question marks.
 - “tonight” late in the evening no longer gives a time in the past.
 - “půl třetí ráno” is 2:30.
@@ -37,7 +40,7 @@ All notable changes to QuickReminder. Format: [Keep a Changelog](https://keepach
 - Retyping the same place query no longer sticks at “Searching Apple Maps…”.
 - Dimmed place suggestions stay pickable when a late update is dropped.
 - ↩ on a highlighted suggestion no longer also commits the typed text (notch).
-- Done / ✓ while a place resolves wait for it instead of saving the typed text.
+- Done, ✓, ⌘↩ and switching to Set Date while a place resolves wait for it instead of keeping the typed text without the location alarm.
 - A whitespace-only location no longer shows as set.
 - ↓ works on dimmed suggestions while searching, and the highlight survives keystrokes.
 - VoiceOver announces an Apple Maps failure again after a recovery.
