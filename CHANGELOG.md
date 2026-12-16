@@ -19,6 +19,7 @@ All notable changes to QuickReminder. Format: [Keep a Changelog](https://keepach
 - Typing went nowhere for ~1.4 s after saving; the frontmost app now gets the keyboard back immediately.
 - The panel now closes when another app or window takes focus (Cmd-Tab, Settings) or on a click in the app's own windows; Show / `quickreminder://show` / Raycast while open re-focus it.
 - Popovers no longer hang over the saved pill.
+- The list picker (and the Set Date and Location popovers) no longer opens behind the panel.
 - Reopening right after a display change mid-collapse used the old screen.
 - The hotkey recorder refuses system and editing shortcuts (⌘V, ⌘Q, ⌘Tab…); the menu bar tooltip shows the current shortcut.
 - Times with minutes or a leading zero (“v 6:00”, “06:30”) no longer jump to the afternoon; English “at 3:30” still means 15:30, like “at 3”.

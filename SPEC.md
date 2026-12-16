@@ -47,7 +47,7 @@ Sources/QuickReminder/
 ├── QuickReminderApp.swift          @main: NSApplication + AppDelegate (no SwiftUI scenes)
 ├── AppDelegate.swift               NSStatusItem, hotkey wiring, URL scheme, creates PanelController at launch
 ├── Panel/PanelController.swift     owns NotchWindow; show/hide/toggle choreography; global + local event monitors; focus fallback
-├── Panel/PanelOwnedWindowMarker.swift  `.ownedByPanel()` on popover content: registers the popover's window with the panel
+├── Panel/PanelOwnedWindowMarker.swift  `.ownedByPanel()` on popover content: registers the popover's window with the panel and puts it one window level above it
 ├── Notch/
 │   ├── NotchWindow.swift           borderless, transparent, non-activating NSPanel at .screenSaver level
 │   ├── NotchShape.swift            notch silhouette Shape + NotchGeometry (real notch rect from NSScreen)
