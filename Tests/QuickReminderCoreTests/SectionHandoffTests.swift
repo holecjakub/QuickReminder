@@ -50,4 +50,24 @@ struct SectionHandoffTests {
             #expect(log.lines == ["Café Slavia"])
         }
     }
+
+    /// ⌘↩ then Done while a place loads still saves; Done then ⌘↩ saves too.
+    @Test func aWaitingSaveIsNotReplacedByDone() async {
+        for saveFirst in [true, false] {
+            let fake = FakePlaceSearch(), log = Log()
+            fake.holdResolve = true
+            let model = PlaceSearchModel(makeService: { fake }, debounce: .zero, sleep: { _ in }, announce: { _ in })
+            model.textChanged("slav", pickedName: nil)
+            await model.debounceTask?.value
+            fake.send("slav", ["Café Slavia"])
+            let pick = Task { await model.pick(model.suggestions[0]) }
+            while fake.pendingResolve == nil { await Task.yield() }
+            if saveFirst { model.commitWhenSettled(isSave: true) { log.lines.append("save") } }
+            model.commitWhenSettled { log.lines.append("done") }
+            if !saveFirst { model.commitWhenSettled(isSave: true) { log.lines.append("save") } }
+            fake.pendingResolve?.resume(returning: slavia)
+            _ = await pick.value
+            #expect(log.lines == ["save"])
+        }
+    }
 }

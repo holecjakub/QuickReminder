@@ -305,11 +305,16 @@ final class PlaceSearchModel {
 
     /// Done / ✓ wait for a pick in flight, so the typed query is not committed in its place: run
     /// now, or right after the pick is written (`pick(_:apply:)`). A pick that goes stale (typed,
-    /// closed) drops the waiting commit.
+    /// closed) drops the waiting commit. One commit waits: the latest, except that a waiting save
+    /// (✓, ⌘↩) is not replaced by a commit that only closes (Done, a switch).
     @ObservationIgnored private var pendingCommit: (@MainActor () -> Void)?
+    @ObservationIgnored private var pendingIsSave = false
 
-    func commitWhenSettled(_ commit: @escaping @MainActor () -> Void) {
-        if phase == .resolving { pendingCommit = commit } else { commit() }
+    func commitWhenSettled(isSave: Bool = false, _ commit: @escaping @MainActor () -> Void) {
+        guard phase == .resolving else { return commit() }
+        if pendingCommit != nil, pendingIsSave, !isSave { return }
+        pendingCommit = commit
+        pendingIsSave = isSave
     }
 
     /// Resolves a row to a place and hands the outcome to `apply` (which writes it into the field),

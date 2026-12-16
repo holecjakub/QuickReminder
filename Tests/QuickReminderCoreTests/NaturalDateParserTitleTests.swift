@@ -119,4 +119,88 @@ struct NaturalDateParserTitleTests {
     func pricesAreNotDates(_ text: String) {
         #expect(NaturalDateParser.parse(text, now: titleNow(), calendar: pragueCalendar) == nil)
     }
+
+    // Third review (16 Dec 2026).
+
+    /// The dotted date keeps its dot, year and following time after "do" / "od".
+    @Test(arguments: [
+        PragueCase("odevzdat do 15.12. 2027", "2027-12-15 00:00", stripped: "odevzdat"),
+        PragueCase("odevzdat do 15.12.2027", "2027-12-15 00:00", stripped: "odevzdat"),
+        PragueCase("odevzdat do 15.12. ve 14:00", "2026-12-15 14:00", stripped: "odevzdat"),
+        PragueCase("odevzdat do 15.12. v 10", "2026-12-15 10:00", stripped: "odevzdat"),
+        PragueCase("odevzdat do 15.12. ráno", "2026-12-15 09:00", stripped: "odevzdat"),
+        PragueCase("odevzdat do 15.12 ve 14:00", "2026-12-15 14:00", stripped: "odevzdat"),
+        PragueCase("platí od 1.12. 2027", "2027-12-01 00:00", stripped: "platí"),
+    ])
+    func dottedDatesAfterOdDo(_ c: PragueCase) { verifyTitle(c) }
+
+    /// A number with a unit and no preposition is a duration and stays in the title.
+    @Test(arguments: [
+        PragueCase("běhat 2 hodiny ráno", "2026-11-26 09:00", stripped: "běhat 2 hodiny"),
+        PragueCase("cvičit 2 hodiny večer", "2026-11-25 19:00", stripped: "cvičit 2 hodiny"),
+        PragueCase("pracovat 4 hodiny dopoledne", "2026-11-26 10:00", stripped: "pracovat 4 hodiny"),
+        PragueCase("study 2 h in the evening", "2026-11-25 19:00", stripped: "study 2 h"),
+        PragueCase("zubař 8 hodin ráno", "2026-11-26 08:00", stripped: "zubař"),
+        PragueCase("sraz ve 2 hodiny odpoledne", "2026-11-25 14:00", stripped: "sraz"),
+    ])
+    func durationsAreNotTimes(_ c: PragueCase) { verifyTitle(c) }
+
+    /// Whether the end of "od X do Y" is a time or a date.
+    @Test(arguments: [
+        PragueCase("dovolená od 20 do 24.12.", "2026-12-24 00:00", stripped: "dovolená od 20"),
+        PragueCase("hory od 5 do 12.12", "2026-12-12 00:00", stripped: "hory od 5"),
+        PragueCase("dovolená od 1.12. do 5.12.", "2026-12-05 00:00", stripped: "dovolená od 1.12."),
+        PragueCase("dovolená od 20 do 24. prosince", "2026-12-24 00:00", stripped: "dovolená od 20"),
+        PragueCase("výuka od 8.15 do 9.10", "2026-11-26 08:15", stripped: "výuka do 9.10"),
+        PragueCase("výuka od 9.10 do 10.45", "2026-11-26 09:10", stripped: "výuka do 10.45"),
+        PragueCase("školení zítra od 9 do 12.10", "2026-11-26 09:00", stripped: "školení do 12.10"),
+    ])
+    func rangeEndsThatLookLikeDates(_ c: PragueCase) { verifyTitle(c) }
+
+    /// The end's day part is part of the end, and covers a start that still comes before it.
+    @Test(arguments: [
+        PragueCase("kurz v pátek od 5 do 8 večer", "2026-11-27 17:00", stripped: "kurz do 8 večer"),
+        PragueCase("koncert zítra od 8 do 11 večer", "2026-11-26 20:00", stripped: "koncert do 11 večer"),
+        PragueCase("směna zítra od 22 do 6 ráno", "2026-11-26 22:00", stripped: "směna do 6 ráno"),
+        PragueCase("trénink zítra od 5 do 8 ráno", "2026-11-26 05:00", stripped: "trénink do 8 ráno"),
+        PragueCase("práce zítra od 9 do 5 odpoledne", "2026-11-26 09:00", stripped: "práce do 5 odpoledne"),
+        PragueCase("oslava zítra od 2 odpoledne do 8 večer", "2026-11-26 14:00", stripped: "oslava do 8 večer"),
+    ])
+    func rangeEndsWithADayPart(_ c: PragueCase) { verifyTitle(c) }
+
+    /// The day after a range takes the range's start; the range stays in the title.
+    @Test(arguments: [
+        PragueCase("školení od 14:00 do 16:00 v pátek", "2026-11-27 14:00", stripped: "školení od 14:00 do 16:00"),
+        PragueCase("školení od 14 do 16 hodin zítra", "2026-11-26 14:00", stripped: "školení od 14 do 16 hodin"),
+        PragueCase("školení od 9 do 17 zítra", "2026-11-26 09:00", stripped: "školení od 9 do 17"),
+        PragueCase("směna od 6 do 14 v pondělí", "2026-11-30 06:00", stripped: "směna od 6 do 14"),
+        PragueCase("směna zítra od 6 do 14", "2026-11-26 06:00", stripped: "směna do 14"),
+        PragueCase("kurz zítra od 5 do 8", "2026-11-26 17:00", stripped: "kurz do 8"),
+        PragueCase("hračky od 3 do 6 let zítra", "2026-11-26 00:00", stripped: "hračky od 3 do 6 let"),
+    ])
+    func aDayAfterARange(_ c: PragueCase) { verifyTitle(c) }
+
+    /// A symbol after a space does not make the hour an amount.
+    @Test(arguments: [
+        PragueCase("call mom at 5 #family", "2026-11-25 17:00", stripped: "call mom #family"),
+        PragueCase("meeting at 5 / Anna", "2026-11-25 17:00", stripped: "meeting / Anna"),
+        PragueCase("večeře v 8 + dort", "2026-11-26 08:00", stripped: "večeře + dort"),
+        PragueCase("narozeniny 15.12 #rodina", "2026-12-15 00:00", stripped: "narozeniny #rodina"),
+    ])
+    func symbolsAfterASpace(_ c: PragueCase) { verifyTitle(c) }
+
+    @Test(arguments: ["nákup do 12.50 Kč", "snížit sazbu do 2.50 %", "zvýšit do 20+"])
+    func dottedAmountsAreNotTimes(_ text: String) {
+        #expect(NaturalDateParser.parse(text, now: titleNow(), calendar: pragueCalendar) == nil)
+    }
+
+    @Test(arguments: [
+        PragueCase("Haircut 2:30", "2026-11-25 14:30", stripped: "Haircut"),
+        PragueCase("Coffee Anna 3:30", "2026-11-25 15:30", stripped: "Coffee Anna"),
+        PragueCase("School pickup 3:15", "2026-11-25 15:15", stripped: "School pickup"),
+        PragueCase("report by 4:30", "2026-11-25 16:30", stripped: "report"),
+        PragueCase("Email Bob 3:30", "2026-11-25 15:30", stripped: "Email Bob"),
+        PragueCase("poslat email 6:30", "2026-11-26 06:30", stripped: "poslat email"),
+    ])
+    func englishSignal(_ c: PragueCase) { verifyTitle(c) }
 }
