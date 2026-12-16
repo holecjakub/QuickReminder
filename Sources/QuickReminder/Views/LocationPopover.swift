@@ -46,7 +46,7 @@ struct LocationPopover: View {
         .padding(14)
         .onAppear {
             handoff.registerEscape(escapeToken) { search.clearHighlight() }
-            handoff.registerSettle(escapeToken) { search.commitWhenSettled($0) }
+            handoff.registerSettle(escapeToken) { search.commitWhenSettled(isSave: true, $0) }
             // One runloop later: the popover window is not key yet.
             DispatchQueue.main.async { fieldFocused = true }
         }

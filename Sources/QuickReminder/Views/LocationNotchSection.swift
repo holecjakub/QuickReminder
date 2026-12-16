@@ -173,7 +173,7 @@ struct LocationNotchSection: View {
     /// ✓ while the section is open: an edit is applied, then the reminder saves (after a pick in
     /// flight is written).
     private func saveFromBar() {
-        search.commitWhenSettled {
+        search.commitWhenSettled(isSave: true) {
             switch draft.saveDecision {
             case .saveAsIs:
                 onClose()
