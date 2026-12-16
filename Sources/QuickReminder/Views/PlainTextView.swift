@@ -23,6 +23,8 @@ struct PlainTextView: NSViewRepresentable {
     var onTab: () -> Bool = { false }
     /// Hard cap on the field's length (a multi-MB paste would stall layout and the parser).
     var maxLength: Int = 2_000
+    /// Refuses edits while keeping focus and caret (the draft is saved, Urgent is being turned on).
+    var isLocked: Bool = false
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -112,7 +114,10 @@ struct PlainTextView: NSViewRepresentable {
 
         init(_ parent: PlainTextView) { self.parent = parent }
 
-        func undoManager(for view: NSTextView) -> UndoManager? { rowUndoManager }
+        /// Always empty: what ⌘Z finds while the row is locked (undo skips `shouldChangeTextIn`).
+        private let lockedUndoManager = UndoManager()
+
+        func undoManager(for view: NSTextView) -> UndoManager? { parent.isLocked ? lockedUndoManager : rowUndoManager }
 
         /// Programmatic reset (new draft, suggestion stripped): the previous text's edits must
         /// not stay on the undo stack, they would point at ranges that no longer exist.
@@ -125,6 +130,8 @@ struct PlainTextView: NSViewRepresentable {
             }
             textView.string = text
             textView.undoManager?.removeAllActions()
+            // A locked row answers with its empty stand-in above: clear the real stack too.
+            (textView.delegate as? Coordinator)?.rowUndoManager.removeAllActions()
         }
 
         /// Undo/redo do not post `textDidChange`; resync the binding from the text view.
@@ -149,6 +156,7 @@ struct PlainTextView: NSViewRepresentable {
         /// Keeps the field single-line and bounded *before* the change lands (so selection and
         /// undo stay consistent): line breaks in a paste become spaces, the result is capped.
         func textView(_ textView: NSTextView, shouldChangeTextIn affectedCharRange: NSRange, replacementString: String?) -> Bool {
+            guard !parent.isLocked else { return false }
             guard let replacement = replacementString else { return true }   // attribute-only change
             let flat = PlainTextView.flattened(replacement)
             let room = max(0, parent.maxLength - (textView.string.utf16.count - affectedCharRange.length))

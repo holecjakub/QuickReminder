@@ -58,6 +58,26 @@ struct TextInputTests {
         #expect(!c.textView(tv, doCommandBy: #selector(NSResponder.cancelOperation(_:))), "Esc continues up the chain")
     }
 
+    /// While Urgent is being turned on: typing, pasting, deleting and undo change nothing, Return
+    /// still reaches the view, a programmatic reset still works and typing resumes after.
+    @Test func aLockedRowTakesNoEdits() {
+        let (tv, c, box) = makeRow()
+        tv.insertText("Call Bob", replacementRange: NSRange(location: 0, length: 0))
+        tv.breakUndoCoalescing()
+        c.parent.isLocked = true
+        tv.insertText("X", replacementRange: NSRange(location: 0, length: 0))
+        tv.deleteBackward(nil)
+        tv.undoManager?.undo()
+        #expect(tv.string == "Call Bob" && box.text == "Call Bob")
+        #expect(c.textView(tv, doCommandBy: #selector(NSResponder.insertNewline(_:))))
+        PlainTextView.Coordinator.reset(tv, to: "")
+        #expect(tv.string.isEmpty)
+        c.parent.isLocked = false
+        #expect(tv.undoManager?.canUndo == false, "the saved draft's edits are gone")
+        tv.insertText("Y", replacementRange: NSRange(location: 0, length: 0))
+        #expect(box.text == "Y")
+    }
+
     @Test func programmaticResetClearsTheUndoStack() {
         let (tv, c, _) = makeRow()
         tv.insertText("hello", replacementRange: NSRange(location: 0, length: 0))

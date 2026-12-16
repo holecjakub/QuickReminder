@@ -168,7 +168,9 @@ Urgent goes through the private ReminderKit, which no automated test touches. Ty
 turn on the alarm icon (no date: the “Urgent · in 1 hour” hint shows), save, then check that
 `~/.local/bin/remkit-urgent <reminder id> get` (or Reminders.app) shows it as Urgent, and,
 with a due time a few minutes ahead, that the iPhone rings like an alarm. Last checked:
-macOS 27.2.1, 9 Dec 2026. A failure shows “Saved, but Urgent didn't turn on.” and logs
+macOS 27.2.1 (9 Dec 2026: the iPhone rang, Urgent set by `remkit-urgent`; 10 Dec 2026: the
+panel's own button turned Urgent on, not waited for the ring). A failure shows “Saved, but Urgent
+didn't turn on.” (or that the list doesn't support Urgent, or that it may be off) and logs
 `QuickReminder: Urgent failed for …` (Console.app).
 
 ## E2E: what to know before running it

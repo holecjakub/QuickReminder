@@ -6,7 +6,7 @@ All notable changes to QuickReminder. Format: [Keep a Changelog](https://keepach
 
 ### Added
 
-- Urgent: the alarm button next to the flag marks a reminder as Urgent, so it rings like an alarm at its due time, on your iPhone too. Without a date it is due in an hour. Uses Apple's private ReminderKit (no public API exists); if a macOS update breaks it, the reminder is still saved and the panel tells you Urgent didn't turn on.
+- Urgent: the alarm button next to the flag marks a reminder as Urgent, so it rings like an alarm at its due time, on your iPhone too. Without a date it is due in an hour. Uses Apple's private ReminderKit (no public API exists); if a macOS update breaks it, or the list's account doesn't support Urgent, the reminder is still saved and the panel tells you.
 
 ### Changed
 

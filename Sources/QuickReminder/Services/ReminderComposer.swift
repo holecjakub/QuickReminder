@@ -162,7 +162,14 @@ enum ReminderComposer {
         }
     }
 
-    static let urgentFailedMessage = "Saved, but Urgent didn't turn on. Set it in Reminders."
+    static func urgentFailedMessage(_ failure: UrgentAlarm.Failure) -> String {
+        switch failure {
+        case .unavailable, .notFound, .saveFailed: "Saved, but Urgent didn't turn on. Set it in Reminders."
+        case .unsupportedList: "Saved, but this list doesn't support Urgent."
+        // ReminderKit may still finish, so this does not claim it failed.
+        case .timedOut: "Saved, but Urgent may be off. Check it in Reminders."
+        }
+    }
 
     /// The parser's `now` at whole seconds (sub-second precision only makes equal titles differ).
     private static func wholeSeconds(_ date: Date) -> Date {

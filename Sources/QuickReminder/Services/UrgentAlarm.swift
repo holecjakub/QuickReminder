@@ -1,5 +1,6 @@
 import Foundation
 import ObjectiveC
+import os
 
 /// Reminders' **Urgent** state: the reminder rings like an alarm (on the iPhone too, through
 /// iCloud) instead of showing a plain notification.
@@ -22,6 +23,42 @@ enum UrgentAlarm {
         case notFound(String)
         /// ReminderKit refused the change.
         case saveFailed(String)
+        /// The reminder's list is in an account without Urgent: ReminderKit has no urgent context
+        /// for it (nothing is broken, and no retry helps).
+        case unsupportedList
+        /// No answer within `timeLimit`. ReminderKit may still turn Urgent on afterwards.
+        case timedOut
+    }
+
+    /// How long the panel waits for ReminderKit (normally well under a second).
+    static let timeLimit: Duration = .milliseconds(2500)
+
+    /// `enable` off the main actor, given up on after `limit` (`.timedOut`): the XPC call cannot be
+    /// cancelled, so it finishes on its own, and its late result only goes to `late` (for the log).
+    /// It runs on a dispatch queue: a hung call must not hold a thread of the concurrency pool.
+    static func enableInTime(
+        limit: Duration = timeLimit,
+        enable: @escaping @Sendable () -> Failure?,
+        late: @escaping @Sendable (Failure?) -> Void = { _ in }
+    ) async -> Failure? {
+        await withCheckedContinuation { continuation in
+            let answered = OSAllocatedUnfairLock(initialState: false)
+            /// True for the first caller only: the continuation resumes once.
+            let claim: @Sendable () -> Bool = {
+                answered.withLock { done in
+                    defer { done = true }
+                    return !done
+                }
+            }
+            DispatchQueue.global(qos: .userInitiated).async {
+                let failure = enable()
+                if claim() { continuation.resume(returning: failure) } else { late(failure) }
+            }
+            Task.detached {
+                try? await Task.sleep(for: limit)
+                if claim() { continuation.resume(returning: .timedOut) }
+            }
+        }
     }
 
     /// Turns Urgent on for the reminder with `reminderID` (`EKReminder.calendarItemIdentifier`),
@@ -100,8 +137,10 @@ enum ReminderKitBridge {
         // and the setter before touching either.
         let contextKey = "urgentAlarmContext"
         guard let change = request.perform(updateReminder, with: reminder)?.takeUnretainedValue() as? NSObject,
-              change.responds(to: NSSelectorFromString(contextKey)),
-              let context = change.value(forKey: contextKey) as? NSObject,
+              change.responds(to: NSSelectorFromString(contextKey)) else { return .unavailable(contextKey) }
+        // The getter exists but answers nil when the account has no Urgent (`supportsUrgentAlarm`).
+        guard let value = change.value(forKey: contextKey) else { return .unsupportedList }
+        guard let context = value as? NSObject,
               context.responds(to: NSSelectorFromString("setIsUrgentStateEnabledForCurrentUser:")) else {
             return .unavailable(contextKey)
         }
