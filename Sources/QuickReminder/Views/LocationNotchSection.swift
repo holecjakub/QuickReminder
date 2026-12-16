@@ -62,9 +62,11 @@ struct LocationNotchSection: View {
         .onReceive(NotificationCenter.default.publisher(for: .sectionSaveRequested)) { _ in saveFromBar() }
         .onAppear {
             appeared = true
-            handoff.register(handoffToken) {
-                if let kept = draft.locationToKeepOnSwitch { location = kept }
-                return true
+            handoff.register(handoffToken) { proceed in
+                search.commitWhenSettled {
+                    if let kept = draft.locationToKeepOnSwitch { location = kept }
+                    proceed()
+                }
             }
             handoff.registerEscape(handoffToken) { search.clearHighlight() }
             DispatchQueue.main.async { fieldFocused = true }
