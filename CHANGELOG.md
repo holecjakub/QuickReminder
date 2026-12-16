@@ -26,7 +26,7 @@ All notable changes to QuickReminder. Format: [Keep a Changelog](https://keepach
 - “tomorrow morning at 9” / “zítra večer v 8” keep the day.
 - Prices, fractions, “24/7”, “Good morning” and “look at 5 houses” no longer become dates.
 - “zubař 15.11” reads 15 Nov like the Set Date field, and “odevzdat do 15.12” is 15 December instead of 15:12.
-- “školení zítra od 9 do 17” is tomorrow at 9:00, and the title keeps “do 17”.
+- “školení zítra od 9 do 17” is tomorrow at 9:00, and the title keeps “do 17”; “směna od 6 do 14 v pondělí” is Monday 6:00.
 - “v 8 hodin”, “ve 14 h”, “at 3 o'clock” and “at 3 p.m.” no longer leave the unit in the title.
 - Limits and floors (“do 20 %”, “do 15.”, “v 3. patře”) are not times.
 - Titles keep their closing brackets, quotes and question marks.
