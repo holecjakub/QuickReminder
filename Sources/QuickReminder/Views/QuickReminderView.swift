@@ -491,6 +491,10 @@ struct QuickReminderView: View {
     /// or on the next open when the panel closed meanwhile.
     private func turnOnUrgent(reminderID: String) {
         urgentInFlight = true
+        // The draft is saved: no popover may stay open on it, or on the empty draft after a failure.
+        showListPicker = false
+        showLocationField = false
+        showSchedulePopover = false
         let session = panelSession
         Task {
             let failure = await UrgentAlarm.enableInTime(
@@ -510,6 +514,8 @@ struct QuickReminderView: View {
                 if sectionOpen { PanelController.shared.setSection(.none) }
                 resetState()
                 if let failure { showUrgentFailure(failure) }
+                // Locking may have taken the focus off a control; a turn later the title can have it.
+                DispatchQueue.main.async { PanelController.shared.restoreKeyFocus() }
             case .showFailureOnNextOpen:
                 pendingUrgentFailure = failure
                 NSSound.beep()
