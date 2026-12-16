@@ -390,8 +390,16 @@ struct QuickReminderView: View {
     /// switch (the section beeps). Closing a section (Cancel, Esc, its own button) never writes.
     private func switchSection(to target: NotchSection) {
         guard PanelController.shared.isAcceptingInput else { return }
-        if sectionOpen, notch.section != target, !handoff.commitForSwitch() { return }
-        PanelController.shared.setSection(target)
+        guard sectionOpen, notch.section != target else {
+            PanelController.shared.setSection(target)
+            return
+        }
+        let origin = notch.section
+        handoff.commitForSwitch {
+            // Location may have waited for a pick: only if it is still the open section.
+            guard PanelController.shared.isAcceptingInput, notch.section == origin else { return }
+            PanelController.shared.setSection(target)
+        }
     }
 
     /// The location button in notch style: opens Location below the bar (switching over from Set
@@ -406,13 +414,18 @@ struct QuickReminderView: View {
     /// untouched one as it is, and beeps without saving for an invalid one; Location
     /// (`LocationDraft.saveDecision`) applies an edited field, then saves. The section calls back
     /// with `afterSection: true`.
-    private func saveReminder(afterSection: Bool = false) {
+    private func saveReminder(afterSection: Bool = false, settled: Bool = false) {
         guard !saveButtonYielded else { return }   // already saved; the ✓ is flying
         guard !urgentInFlight else { return }      // saved; Urgent is being turned on
         // A key equivalent that still lands on a closing panel (collapse, Reduce Motion) never saves.
         guard PanelController.shared.isAcceptingInput else { return }
         guard afterSection || !sectionOpen else {
             NotificationCenter.default.post(name: .sectionSaveRequested, object: nil)
+            return
+        }
+        // Popover style: a place being loaded is written first (`SectionHandoff.whenSettled`).
+        if showLocationField, !settled {
+            handoff.whenSettled { saveReminder(afterSection: afterSection, settled: true) }
             return
         }
         // Like iOS Reminders: an un-dismissed date phrase is applied automatically on save
